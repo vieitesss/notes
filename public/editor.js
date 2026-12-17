@@ -100,6 +100,21 @@ export function keysFromInputText(text) {
   return keys;
 }
 
+export function deleteWordBackward(text, index = String(text ?? "").length) {
+  const value = String(text ?? "");
+  const cursor = Math.min(
+    Math.max(0, Number.isFinite(index) ? Math.floor(index) : value.length),
+    value.length,
+  );
+  let start = cursor;
+  while (start > 0 && isSpace(value[start - 1])) start -= 1;
+  while (start > 0 && !isSpace(value[start - 1])) start -= 1;
+  return {
+    text: value.slice(0, start) + value.slice(cursor),
+    index: start,
+  };
+}
+
 export function nodeOffsetToColumn(lineEl, targetNode, targetOffset, lineLength) {
   let col = 0;
 
@@ -301,6 +316,7 @@ export class Editor {
   handleKey(rawKey) {
     let key = rawKey;
     if (key === "Esc") key = "Escape";
+    if (key === "Ctrl+c") key = "Escape";
     if (key === "Space") key = " ";
     if (key === "Ctrl+s") {
       if (this._mode === MODES.NORMAL) {
@@ -753,12 +769,9 @@ export class Editor {
       this._backspace();
       return;
     }
-    const lineText = this._lines[this._line];
-    let start = this._col;
-    while (start > 0 && isSpace(lineText[start - 1])) start -= 1;
-    while (start > 0 && !isSpace(lineText[start - 1])) start -= 1;
-    this._lines[this._line] = lineText.slice(0, start) + lineText.slice(this._col);
-    this._col = start;
+    const result = deleteWordBackward(this._lines[this._line], this._col);
+    this._lines[this._line] = result.text;
+    this._col = result.index;
     this._insertDirty = true;
   }
 

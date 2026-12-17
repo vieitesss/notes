@@ -7,6 +7,7 @@ import {
   MODES,
   computeMobileInputPosition,
   computeScrollTopForCursor,
+  deleteWordBackward,
   filterItems,
   focusMobileInput,
   formatPosition,
@@ -213,6 +214,34 @@ test("Ctrl+w in insert mode deletes the previous word and joins lines at column 
   const normalMode = new Editor("hello world");
   press(normalMode, "$", "Ctrl+w");
   assert.equal(normalMode.text, "hello world");
+});
+
+test("deleteWordBackward removes the word before the cursor", () => {
+  assert.deepEqual(deleteWordBackward("one two   three", 15), {
+    text: "one two   ",
+    index: 10,
+  });
+  assert.deepEqual(deleteWordBackward("one two   ", 10), {
+    text: "one ",
+    index: 4,
+  });
+  assert.deepEqual(deleteWordBackward("  hi", 4), { text: "  ", index: 2 });
+  assert.deepEqual(deleteWordBackward("abc def", 4), { text: "def", index: 0 });
+  assert.deepEqual(deleteWordBackward("hello", 0), { text: "hello", index: 0 });
+});
+
+test("Ctrl+c escapes insert mode like Escape", () => {
+  const editor = new Editor("abc");
+  press(editor, "i", "X", "Ctrl+c");
+  assert.equal(editor.mode, MODES.NORMAL);
+  assert.equal(editor.text, "Xabc");
+  assert.deepEqual([editor.line, editor.col], [0, 0]);
+  press(editor, "u");
+  assert.equal(editor.text, "abc");
+
+  const clean = new Editor("abc");
+  press(clean, "x", "i", "Ctrl+c", "u");
+  assert.equal(clean.text, "abc");
 });
 
 test("insert commands i a I A o O place the cursor correctly", () => {

@@ -4,6 +4,7 @@ import {
   MODES,
   computeMobileInputPosition,
   computeScrollTopForCursor,
+  deleteWordBackward,
   filterItems,
   focusMobileInput,
   formatPosition,
@@ -536,6 +537,7 @@ function keyFromEvent(event) {
     if (lower === "p") return "Ctrl+p";
     if (lower === "s") return "Ctrl+s";
     if (lower === "w" && event.ctrlKey && !event.metaKey) return "Ctrl+w";
+    if (lower === "c" && event.ctrlKey && !event.metaKey) return "Ctrl+c";
     if (lower === "u" && event.ctrlKey && !event.metaKey) return "Ctrl+u";
     if (lower === "d" && event.ctrlKey && !event.metaKey) return "Ctrl+d";
     return null;
@@ -549,6 +551,7 @@ function isEditorKey(key) {
     key === "Ctrl+p" ||
     key === "Ctrl+s" ||
     key === "Ctrl+w" ||
+    key === "Ctrl+c" ||
     key === "Ctrl+u" ||
     key === "Ctrl+d"
   ) {
@@ -602,6 +605,13 @@ function buildModalItems() {
     items.push({ type: "create", label: `+ create "${query}"`, name: query });
   }
   return items;
+}
+
+function setModalQuery(value) {
+  if (!modal) return;
+  modal.query = value;
+  modal.highlighted = 0;
+  renderModal();
 }
 
 function renderModal() {
@@ -796,6 +806,19 @@ document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
       event.preventDefault();
       closeModal();
+    } else if (
+      event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey &&
+      event.key.toLowerCase() === "w"
+    ) {
+      event.preventDefault();
+      const value = modalSearchEl.value;
+      const start = modalSearchEl.selectionStart ?? value.length;
+      const result = deleteWordBackward(value, start);
+      modalSearchEl.value = result.text;
+      modalSearchEl.setSelectionRange?.(result.index, result.index);
+      setModalQuery(result.text);
     } else if (event.key === "ArrowDown") {
       event.preventDefault();
       moveModalHighlight(1);
@@ -841,10 +864,7 @@ if (mobileInputEl) {
 }
 
 modalSearchEl.addEventListener("input", () => {
-  if (!modal) return;
-  modal.query = modalSearchEl.value;
-  modal.highlighted = 0;
-  renderModal();
+  setModalQuery(modalSearchEl.value);
 });
 
 overlayEl.addEventListener("click", (event) => {
