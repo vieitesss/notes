@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { createServer } from "../src/server.js";
@@ -74,5 +74,24 @@ test("POST /api/notes creates a note and GET /api/notes/:name reads it", async (
     name: "shopping",
     content: "milk",
     updatedAt: created.json.updatedAt,
+  });
+});
+
+test("GET /api/notes lists .txt notes sorted by updatedAt descending", async (t) => {
+  const { port, dataDir } = await startServer(t);
+  await request(port, "/api/notes", { method: "POST", body: { name: "older", content: "a" } });
+  await request(port, "/api/notes", { method: "POST", body: { name: "newer", content: "b" } });
+  await utimes(path.join(dataDir, "older.txt"), new Date("2024-01-01T00:00:00Z"), new Date("2024-01-01T00:00:00Z"));
+  await utimes(path.join(dataDir, "newer.txt"), new Date("2025-01-01T00:00:00Z"), new Date("2025-01-01T00:00:00Z"));
+  await writeFile(path.join(dataDir, "ignored.md"), "not a note");
+  await writeFile(path.join(dataDir, ".tmp-stray"), "temp");
+
+  const res = await request(port, "/api/notes");
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.json, {
+    notes: [
+      { name: "newer", updatedAt: "2025-01-01T00:00:00.000Z" },
+      { name: "older", updatedAt: "2024-01-01T00:00:00.000Z" },
+    ],
   });
 });

@@ -1,5 +1,5 @@
 import { mkdirSync } from "node:fs";
-import { readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 
@@ -77,6 +77,28 @@ export function createStore(dataDir) {
     }
   }
 
+  async function listNotes() {
+    const entries = await readdir(dataDir, { withFileTypes: true });
+    const notes = [];
+    for (const entry of entries) {
+      if (!entry.isFile() || entry.name.startsWith(".") || !entry.name.endsWith(".txt")) {
+        continue;
+      }
+      const name = entry.name.slice(0, -4);
+      if (!name) continue;
+      try {
+        const info = await stat(path.join(dataDir, entry.name));
+        notes.push({ name, updatedAt: info.mtime.toISOString() });
+      } catch (err) {
+        if (err.code !== "ENOENT") throw err;
+      }
+    }
+    notes.sort(
+      (a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.name.localeCompare(b.name),
+    );
+    return notes;
+  }
+
   async function createNote(name, content = "") {
     const normalized = normalizeNoteName(name);
     assertContent(content);
@@ -97,5 +119,5 @@ export function createStore(dataDir) {
     };
   }
 
-  return { readNote, createNote };
+  return { listNotes, readNote, createNote };
 }

@@ -54,6 +54,10 @@ async function handleRequest(req, res, store, publicDir) {
   }
 
   if (rawPath === "/api/notes") {
+    if (req.method === "GET") {
+      sendJson(res, 200, { notes: await store.listNotes() });
+      return;
+    }
     if (req.method === "POST") {
       const body = await readJsonBody(req);
       if (!isPlainObject(body)) {
