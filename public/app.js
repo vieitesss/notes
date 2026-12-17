@@ -14,6 +14,7 @@ const SHORTCUTS = [
   { keys: "gg G", description: "first line, last line" },
   { keys: "i a I A", description: "insert before, after, line start, line end" },
   { keys: "o O", description: "open line below, open line above" },
+  { keys: "C S", description: "change to end of line, change whole line" },
   { keys: "x dd u", description: "delete character, delete line, undo" },
   { keys: "Ctrl+w", description: "delete previous word (insert)" },
   { keys: "/ Enter n N", description: "search, confirm, next match, previous match" },
