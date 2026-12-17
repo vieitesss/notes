@@ -15,7 +15,7 @@ function formatConflictStamp(date, attempt) {
   )}${pad(at.getMinutes())}${pad(at.getSeconds())}`;
 }
 
-export function conflictCopyName(name, date, attempt = 0) {
+function conflictCopyName(name, date, attempt = 0) {
   const suffix = ` (conflict ${formatConflictStamp(date, attempt)})`;
   const maxBase = Math.max(0, MAX_NOTE_NAME_LENGTH - suffix.length);
   const base = name.slice(0, maxBase).trimEnd();
@@ -36,6 +36,7 @@ function makeSession({ name, revision, updatedAt, lastSavedContent, latestText }
     lastSavedContent,
     latestText: latestText ?? lastSavedContent,
     abandoned: false,
+    replacement: null,
   };
 }
 
@@ -130,6 +131,7 @@ export function createNoteSync({
             latestText: editor.text,
           });
           currentSession = copySession;
+          originalSession.replacement = copySession;
           if (editor.text !== copySession.lastSavedContent) scheduleSave();
           onNoteChanged();
         }
@@ -144,50 +146,74 @@ export function createNoteSync({
   }
 
   async function runSaveJob(job) {
-    const { session: jobSession, content } = job;
-    if (jobSession.abandoned) return true;
-    if (
-      jobSession.revision !== null &&
-      jobSession.lastSavedContent === content
-    ) {
-      if (
-        jobSession === currentSession &&
-        editor.text === jobSession.lastSavedContent &&
-        !notice
-      ) {
-        setStatus("");
+    let jobSession = job.session;
+    let followedReplacement = false;
+    if (jobSession.abandoned) {
+      if (jobSession.replacement && jobSession.replacement === currentSession) {
+        jobSession = jobSession.replacement;
+        followedReplacement = true;
+      } else {
+        return true;
       }
-      return true;
     }
 
-    const revisionToSend = jobSession.revision;
-    try {
-      const saved = await requestJson(
-        `/api/notes/${encodeURIComponent(jobSession.name)}`,
-        {
-          method: "PUT",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ content, revision: revisionToSend }),
-        },
-      );
-      applySaved(jobSession, saved, content);
-      return true;
-    } catch (error) {
-      if (error?.status === 409 || error?.status === 404) {
-        const rescueContent =
-          jobSession === currentSession
-            ? editor.text
-            : (jobSession.latestText ?? content);
-        try {
-          await createConflictCopy(jobSession, rescueContent);
-          return true;
-        } catch (copyError) {
-          setFailureStatus(copyError);
-          return false;
-        }
+    while (true) {
+      const isCurrent = jobSession === currentSession;
+      const content = isCurrent ? editor.text : job.content;
+      if (isCurrent) {
+        jobSession.latestText = content;
       }
-      setFailureStatus(error);
-      return false;
+
+      if (
+        jobSession.revision !== null &&
+        jobSession.lastSavedContent === content
+      ) {
+        if (
+          jobSession === currentSession &&
+          editor.text === jobSession.lastSavedContent &&
+          !notice
+        ) {
+          setStatus("");
+        }
+        return true;
+      }
+
+      const revisionToSend = jobSession.revision;
+      try {
+        const saved = await requestJson(
+          `/api/notes/${encodeURIComponent(jobSession.name)}`,
+          {
+            method: "PUT",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ content, revision: revisionToSend }),
+          },
+        );
+        applySaved(jobSession, saved, content);
+        if (jobSession !== currentSession) return true;
+      } catch (error) {
+        if (error?.status === 409 || error?.status === 404) {
+          const rescueContent =
+            jobSession === currentSession
+              ? editor.text
+              : (jobSession.latestText ?? content);
+          try {
+            await createConflictCopy(jobSession, rescueContent);
+            if (
+              followedReplacement &&
+              jobSession.replacement === currentSession &&
+              editor.text !== currentSession.lastSavedContent
+            ) {
+              return false;
+            }
+            return true;
+          } catch (copyError) {
+            setFailureStatus(copyError);
+            return false;
+          }
+        }
+        setFailureStatus(error);
+        return false;
+      }
     }
   }
 
@@ -333,9 +359,6 @@ export function createNoteSync({
     },
     get lastSavedContent() {
       return currentSession?.lastSavedContent ?? "";
-    },
-    get notice() {
-      return notice;
     },
     isDirty,
     isSaving,
