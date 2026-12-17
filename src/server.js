@@ -1,11 +1,22 @@
 import http from "node:http";
 import path from "node:path";
+import { readFileSync } from "node:fs";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { createStore } from "./store.js";
 
 const DEFAULT_PUBLIC_DIR = fileURLToPath(new URL("../public", import.meta.url));
+const BUILD_FILE = fileURLToPath(new URL("../BUILD", import.meta.url));
 const MAX_BODY_BYTES = 1024 * 1024;
+
+function readBuildId() {
+  if (process.env.NOTES_BUILD) return process.env.NOTES_BUILD.trim();
+  try {
+    return readFileSync(BUILD_FILE, "utf8").trim() || null;
+  } catch {
+    return null;
+  }
+}
 
 const CONTENT_TYPES = {
   ".html": "text/html; charset=utf-8",
@@ -21,7 +32,7 @@ class HttpError extends Error {
   }
 }
 
-export function createServer({ dataDir, publicDir = DEFAULT_PUBLIC_DIR } = {}) {
+export function createServer({ dataDir, publicDir = DEFAULT_PUBLIC_DIR, build = readBuildId() } = {}) {
   if (!dataDir) {
     throw new Error("dataDir is required");
   }
@@ -30,7 +41,7 @@ export function createServer({ dataDir, publicDir = DEFAULT_PUBLIC_DIR } = {}) {
 
   const server = http.createServer(async (req, res) => {
     try {
-      await handleRequest(req, res, store, publicDir);
+      await handleRequest(req, res, store, publicDir, build);
     } catch (err) {
       if (err instanceof HttpError) {
         sendJson(res, err.status, { error: err.message });
@@ -54,11 +65,11 @@ function storeErrorStatus(code) {
   return 400;
 }
 
-async function handleRequest(req, res, store, publicDir) {
+async function handleRequest(req, res, store, publicDir, build) {
   const rawPath = (req.url ?? "/").split("?")[0];
 
   if (req.method === "GET" && rawPath === "/health") {
-    sendJson(res, 200, { ok: true });
+    sendJson(res, 200, build ? { ok: true, build } : { ok: true });
     return;
   }
 
