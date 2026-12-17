@@ -140,6 +140,38 @@ test("backspace joins lines and does nothing at the start of the buffer", () => 
   assert.deepEqual([editor.line, editor.col], [0, 0]);
 });
 
+test("Ctrl+w in insert mode deletes the previous word and joins lines at column 0", () => {
+  const editor = new Editor("one two   three");
+  press(editor, "A", "Ctrl+w");
+  assert.equal(editor.text, "one two   ");
+  assert.deepEqual([editor.line, editor.col], [0, 10]);
+
+  press(editor, "Ctrl+w");
+  assert.equal(editor.text, "one ");
+  assert.deepEqual([editor.line, editor.col], [0, 4]);
+
+  press(editor, "Ctrl+w");
+  assert.equal(editor.text, "");
+  assert.deepEqual([editor.line, editor.col], [0, 0]);
+
+  press(editor, "Escape", "u");
+  assert.equal(editor.text, "one two   three");
+
+  const multiline = new Editor("alpha\nbeta");
+  press(multiline, "j", "i", "Ctrl+w");
+  assert.equal(multiline.text, "alphabeta");
+  assert.deepEqual([multiline.line, multiline.col], [0, 5]);
+
+  const atStart = new Editor("hello");
+  press(atStart, "i", "Ctrl+w", "Escape");
+  assert.equal(atStart.text, "hello");
+  assert.deepEqual([atStart.line, atStart.col], [0, 0]);
+
+  const normalMode = new Editor("hello world");
+  press(normalMode, "$", "Ctrl+w");
+  assert.equal(normalMode.text, "hello world");
+});
+
 test("insert commands i a I A o O place the cursor correctly", () => {
   const insertBefore = new Editor("abc");
   press(insertBefore, "l", "i", "X");

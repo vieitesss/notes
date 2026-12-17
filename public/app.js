@@ -15,6 +15,7 @@ const SHORTCUTS = [
   { keys: "i a I A", description: "insert before, after, line start, line end" },
   { keys: "o O", description: "open line below, open line above" },
   { keys: "x dd u", description: "delete character, delete line, undo" },
+  { keys: "Ctrl+w", description: "delete previous word (insert)" },
   { keys: "/ Enter n N", description: "search, confirm, next match, previous match" },
   { keys: "Space Ctrl+p", description: "open note picker" },
   { keys: "R", description: "rename current note" },
@@ -276,6 +277,7 @@ function keyFromEvent(event) {
     const lower = event.key.toLowerCase();
     if (lower === "p") return "Ctrl+p";
     if (lower === "s") return "Ctrl+s";
+    if (lower === "w" && event.ctrlKey && !event.metaKey) return "Ctrl+w";
     return null;
   }
   if (event.altKey) return null;
@@ -283,7 +285,7 @@ function keyFromEvent(event) {
 }
 
 function isEditorKey(key) {
-  if (key === "Ctrl+p" || key === "Ctrl+s") return true;
+  if (key === "Ctrl+p" || key === "Ctrl+s" || key === "Ctrl+w") return true;
   return key.length === 1 || HANDLED_NAMED_KEYS.has(key);
 }
 

@@ -245,6 +245,10 @@ export class Editor {
       this._backspace();
       return null;
     }
+    if (key === "Ctrl+w") {
+      this._deleteWordBackward();
+      return null;
+    }
     if (key === "ArrowLeft") {
       this._moveHorizontal(-1);
       return null;
@@ -463,6 +467,20 @@ export class Editor {
       this._col = previous.length;
       this._insertDirty = true;
     }
+  }
+
+  _deleteWordBackward() {
+    if (this._col === 0) {
+      this._backspace();
+      return;
+    }
+    const lineText = this._lines[this._line];
+    let start = this._col;
+    while (start > 0 && isSpace(lineText[start - 1])) start -= 1;
+    while (start > 0 && !isSpace(lineText[start - 1])) start -= 1;
+    this._lines[this._line] = lineText.slice(0, start) + lineText.slice(this._col);
+    this._col = start;
+    this._insertDirty = true;
   }
 
   _deleteChar() {
