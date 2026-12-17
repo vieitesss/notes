@@ -209,7 +209,14 @@ async function handleV1(req, res, store, apiToken) {
       const rawName = rest.slice(0, -"/append".length);
       if (rawName.length > 0 && !rawName.includes("/")) {
         if (req.method !== "POST") throw methodNotAllowed("POST");
-        throw new ApiError(404, "route_not_found", "Route not found");
+        const name = decodeNameV1(rawName);
+        const body = await readV1JsonObject(req);
+        const appended = await store.appendNote(name, body.text, {
+          create: body.create === true,
+          maxBytes: MAX_V1_CONTENT_BYTES,
+        });
+        sendJson(res, 200, appended);
+        return;
       }
     } else if (rest.length > 0 && !rest.includes("/")) {
       if (!["GET", "PUT", "PATCH"].includes(req.method)) {
@@ -236,7 +243,13 @@ async function handleV1(req, res, store, apiToken) {
         sendJson(res, 200, saved);
         return;
       }
-      throw new ApiError(404, "route_not_found", "Route not found");
+      const body = await readV1JsonObject(req);
+      const patched = await store.patchNote(name, body.oldText, body.newText, {
+        revision: body.revision,
+        maxBytes: MAX_V1_CONTENT_BYTES,
+      });
+      sendJson(res, 200, patched);
+      return;
     }
   }
 
