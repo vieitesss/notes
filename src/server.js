@@ -73,6 +73,13 @@ async function handleRequest(req, res, store, publicDir, build) {
     return;
   }
 
+  if (rawPath === "/api/last-opened") {
+    if (req.method === "GET") {
+      sendJson(res, 200, { name: await store.getLastOpened() });
+      return;
+    }
+  }
+
   if (rawPath === "/api/notes") {
     if (req.method === "GET") {
       sendJson(res, 200, { notes: await store.listNotes() });
@@ -82,6 +89,7 @@ async function handleRequest(req, res, store, publicDir, build) {
       const body = await readJsonObject(req);
       const content = body.content === undefined ? "" : body.content;
       const created = await store.createNote(body.name, content);
+      await store.setLastOpened(created.name);
       sendJson(res, 201, created);
       return;
     }
@@ -94,6 +102,7 @@ async function handleRequest(req, res, store, publicDir, build) {
       if (!note) {
         throw new HttpError(404, "Note not found");
       }
+      await store.setLastOpened(note.name);
       sendJson(res, 200, note);
       return;
     }
@@ -106,6 +115,7 @@ async function handleRequest(req, res, store, publicDir, build) {
     if (req.method === "PATCH") {
       const body = await readJsonObject(req);
       const renamed = await store.renameNote(name, body.newName);
+      await store.setLastOpened(renamed.name);
       sendJson(res, 200, renamed);
       return;
     }

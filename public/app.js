@@ -690,6 +690,16 @@ async function createNote(name) {
   }
 }
 
+async function openLastOpenedOrPicker() {
+  try {
+    const data = await requestJson("/api/last-opened");
+    if (data?.name && (await openNote(data.name))) return;
+  } catch {
+    // Fall back to the picker when the last opened note cannot be loaded.
+  }
+  await openPicker();
+}
+
 async function openPicker() {
   if (currentName && editor.text !== lastSavedContent) {
     const saved = await saveNow();
@@ -837,4 +847,4 @@ if (window.visualViewport) {
 applyStoredTheme();
 syncMobileMode();
 render();
-openPicker();
+openLastOpenedOrPicker();

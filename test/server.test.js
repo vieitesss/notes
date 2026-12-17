@@ -344,6 +344,64 @@ test("static file serving rejects path traversal", async (t) => {
   assert.equal((await request(port, "/")).status, 200);
 });
 
+test("GET /api/last-opened returns null before any note is opened", async (t) => {
+  const { port } = await startServer(t);
+  const res = await request(port, "/api/last-opened");
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.json, { name: null });
+});
+
+test("last opened note is recorded and survives a server restart", async (t) => {
+  const first = await startServer(t);
+  await request(first.port, "/api/notes", {
+    method: "POST",
+    body: { name: "first", content: "a" },
+  });
+  await request(first.port, "/api/notes", {
+    method: "POST",
+    body: { name: "second", content: "b" },
+  });
+  assert.equal((await request(first.port, "/api/notes/first")).status, 200);
+  assert.deepEqual((await request(first.port, "/api/last-opened")).json, { name: "first" });
+
+  const second = await startServer(t, { dataDir: first.dataDir });
+  assert.deepEqual((await request(second.port, "/api/last-opened")).json, { name: "first" });
+});
+
+test("creating a note makes it the last opened note", async (t) => {
+  const { port } = await startServer(t);
+  const created = await request(port, "/api/notes", {
+    method: "POST",
+    body: { name: "fresh", content: "x" },
+  });
+  assert.equal(created.status, 201);
+  assert.deepEqual((await request(port, "/api/last-opened")).json, { name: "fresh" });
+});
+
+test("renaming the last opened note updates it to the new name", async (t) => {
+  const { port } = await startServer(t);
+  await request(port, "/api/notes", {
+    method: "POST",
+    body: { name: "old", content: "x" },
+  });
+  const renamed = await request(port, "/api/notes/old", {
+    method: "PATCH",
+    body: { newName: "renamed" },
+  });
+  assert.equal(renamed.status, 200);
+  assert.deepEqual((await request(port, "/api/last-opened")).json, { name: "renamed" });
+});
+
+test("GET /api/last-opened returns null when the stored note is gone", async (t) => {
+  const { port, dataDir } = await startServer(t);
+  await request(port, "/api/notes", {
+    method: "POST",
+    body: { name: "gone", content: "x" },
+  });
+  await rm(path.join(dataDir, "gone.txt"));
+  assert.deepEqual((await request(port, "/api/last-opened")).json, { name: null });
+});
+
 test("GET /api/notes lists .txt notes sorted by updatedAt descending", async (t) => {
   const { port, dataDir } = await startServer(t);
   await request(port, "/api/notes", { method: "POST", body: { name: "older", content: "a" } });

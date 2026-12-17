@@ -47,6 +47,7 @@ export function createStore(dataDir) {
   mkdirSync(dataDir, { recursive: true });
 
   const notePath = (name) => path.join(dataDir, `${name}.txt`);
+  const lastOpenedPath = path.join(dataDir, ".last-opened");
 
   async function writeAtomic(target, content) {
     const temp = path.join(dataDir, `.tmp-${process.pid}-${randomUUID()}`);
@@ -175,5 +176,41 @@ export function createStore(dataDir) {
     return { name: toName, updatedAt: info.mtime.toISOString() };
   }
 
-  return { listNotes, readNote, createNote, saveNote, renameNote };
+  async function setLastOpened(name) {
+    const normalized = normalizeNoteName(name);
+    await writeAtomic(lastOpenedPath, normalized);
+  }
+
+  async function getLastOpened() {
+    let raw;
+    try {
+      raw = await readFile(lastOpenedPath, "utf8");
+    } catch (err) {
+      if (err.code === "ENOENT") return null;
+      throw err;
+    }
+    let name;
+    try {
+      name = normalizeNoteName(raw);
+    } catch {
+      return null;
+    }
+    try {
+      await stat(notePath(name));
+    } catch (err) {
+      if (err.code === "ENOENT") return null;
+      throw err;
+    }
+    return name;
+  }
+
+  return {
+    listNotes,
+    readNote,
+    createNote,
+    saveNote,
+    renameNote,
+    getLastOpened,
+    setLastOpened,
+  };
 }
