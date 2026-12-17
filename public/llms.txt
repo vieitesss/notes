@@ -97,7 +97,7 @@ curl -sS -X POST "$NOTES_URL/api/v1/notes/daily%20log/append" \
 ```
 
 ```json
-{"name":"daily log","content":"First line\nSecond line","revision":"4e8e1537...e308","updatedAt":"2026-12-17T20:11:45.245Z"}
+{"name":"daily log","content":"First line\nSecond line","revision":"4e8e1537...a308","updatedAt":"2026-12-17T20:11:45.245Z"}
 ```
 
 ### PATCH /api/v1/notes/:name
