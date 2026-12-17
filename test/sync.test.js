@@ -547,6 +547,8 @@ test("typing during conflict requests survives on the conflict note", async () =
   let putHeld = false;
   let postHeld = false;
   let heldPost = null;
+  const copyName = "x (conflict 2026-01-02 030405)";
+  let copyRevision;
   api.addBefore(async (call) => {
     if (call.method === "PUT" && !putHeld) {
       putHeld = true;
@@ -558,6 +560,12 @@ test("typing during conflict requests survives on the conflict note", async () =
       heldPost = call;
       postStarted.resolve();
       await postGate.promise;
+    }
+    if (
+      call.method === "PUT" &&
+      call.url === `/api/notes/${encodeURIComponent(copyName)}`
+    ) {
+      copyRevision = api.getNote(copyName).revision;
     }
   });
 
@@ -580,16 +588,14 @@ test("typing during conflict requests survives on the conflict note", async () =
   postGate.resolve();
 
   assert.equal(await savePromise, true);
-  const copyName = "x (conflict 2026-01-02 030405)";
   assert.equal(sync.currentName, copyName);
   assert.equal(editor.text, "base one two three");
   assert.equal(editor.mode, modeBefore);
   assert.equal(editor.line, lineBefore);
   assert.equal(editor.col, colBefore);
   assert.equal(api.getNote("x").content, "agent version");
-  assert.equal(api.getNote(copyName).content, "base one two");
-  assert.equal(sync.isDirty(), true);
-  const copyRevision = api.getNote(copyName).revision;
+  assert.equal(api.getNote(copyName).content, "base one two three");
+  assert.equal(sync.isDirty(), false);
 
   assert.equal(await sync.saveNow(), true);
   const puts = api.calls.filter((call) => call.method === "PUT");
@@ -932,6 +938,45 @@ test("undo after a reload cannot restore pre-reload text or overwrite the agent 
   assert.equal(api.getNote("x").content, "agent text");
   assert.equal(api.getNote("x").revision, agentNote.revision);
   assert.equal(api.calls.filter((call) => call.method === "PUT").length, putsBefore);
+});
+
+test("saveNow waits for text typed during a conflict-copy POST as the only save", async () => {
+  const api = createFakeApi();
+  const editor = new Editor("");
+  const harness = makeHarness(api, { editor });
+  const { sync } = harness;
+
+  const opened = api.seed("A", "v1");
+  editor.setContent(opened.content);
+  sync.adoptNote(opened);
+  api.setNote("A", "agent");
+
+  const postStarted = deferred();
+  const postGate = deferred();
+  let postHeld = false;
+  api.addBefore(async (call) => {
+    if (call.method === "POST" && !postHeld) {
+      postHeld = true;
+      postStarted.resolve();
+      await postGate.promise;
+    }
+  });
+
+  editor.setContent("v2");
+  sync.noteChanged();
+  const savePromise = sync.saveNow();
+  await postStarted.promise;
+
+  editor.setContent("v3");
+  sync.noteChanged();
+  postGate.resolve();
+
+  assert.equal(await savePromise, true);
+  const copyName = "A (conflict 2026-01-02 030405)";
+  assert.equal(sync.currentName, copyName);
+  assert.equal(sync.isDirty(), false);
+  assert.equal(api.getNote(copyName).content, "v3");
+  assert.equal(editor.text, "v3");
 });
 
 test("saveNow waits for text typed during a conflict-copy POST before resolving", async () => {
