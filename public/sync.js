@@ -3,6 +3,7 @@ import { MODES } from "./editor.js";
 const AUTOSAVE_DELAY_MS = 400;
 const MAX_NOTE_NAME_LENGTH = 200;
 const MAX_CONFLICT_COPY_ATTEMPTS = 100;
+const MAX_CONFLICT_COPY_ROUNDS = 3;
 
 function pad(value, width = 2) {
   return String(value).padStart(width, "0");
@@ -38,6 +39,14 @@ function makeSession({ name, revision, updatedAt, lastSavedContent, latestText }
     abandoned: false,
     replacement: null,
   };
+}
+
+function replacementOf(session) {
+  let current = session;
+  while (current?.abandoned && current.replacement) {
+    current = current.replacement;
+  }
+  return current;
 }
 
 export function createNoteSync({
@@ -147,11 +156,12 @@ export function createNoteSync({
 
   async function runSaveJob(job) {
     let jobSession = job.session;
-    let followedReplacement = false;
+    let conflictRounds = 0;
+
     if (jobSession.abandoned) {
-      if (jobSession.replacement && jobSession.replacement === currentSession) {
-        jobSession = jobSession.replacement;
-        followedReplacement = true;
+      const replacement = replacementOf(jobSession);
+      if (replacement === currentSession) {
+        jobSession = replacement;
       } else {
         return true;
       }
@@ -192,24 +202,27 @@ export function createNoteSync({
         if (jobSession !== currentSession) return true;
       } catch (error) {
         if (error?.status === 409 || error?.status === 404) {
+          if (conflictRounds >= MAX_CONFLICT_COPY_ROUNDS) {
+            setFailureStatus(error);
+            return false;
+          }
+          conflictRounds += 1;
           const rescueContent =
             jobSession === currentSession
               ? editor.text
               : (jobSession.latestText ?? content);
           try {
             await createConflictCopy(jobSession, rescueContent);
-            if (
-              followedReplacement &&
-              jobSession.replacement === currentSession &&
-              editor.text !== currentSession.lastSavedContent
-            ) {
-              return false;
-            }
-            return true;
           } catch (copyError) {
             setFailureStatus(copyError);
             return false;
           }
+          const replacement = replacementOf(jobSession);
+          if (replacement !== jobSession && replacement === currentSession) {
+            jobSession = replacement;
+            continue;
+          }
+          return true;
         }
         setFailureStatus(error);
         return false;
