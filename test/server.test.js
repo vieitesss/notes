@@ -71,6 +71,7 @@ test("POST /api/notes creates a note and GET /api/notes/:name reads it", async (
   assert.equal(created.json.name, "shopping");
   assert.equal(created.json.content, "milk");
   assert.match(created.json.updatedAt, /^\d{4}-\d{2}-\d{2}T/);
+  assert.ok(typeof created.json.revision === "string" && created.json.revision.length > 0);
   assert.equal(await readFile(path.join(dataDir, "shopping.txt"), "utf8"), "milk");
 
   const read = await request(port, "/api/notes/shopping");
@@ -78,6 +79,7 @@ test("POST /api/notes creates a note and GET /api/notes/:name reads it", async (
   assert.deepEqual(read.json, {
     name: "shopping",
     content: "milk",
+    revision: created.json.revision,
     updatedAt: created.json.updatedAt,
   });
 
@@ -104,12 +106,14 @@ test("PUT /api/notes/:name updates a note's content", async (t) => {
   assert.equal(updated.json.name, "todo");
   assert.equal(updated.json.content, "new");
   assert.match(updated.json.updatedAt, /^\d{4}-\d{2}-\d{2}T/);
+  assert.ok(typeof updated.json.revision === "string" && updated.json.revision.length > 0);
   assert.equal(await readFile(path.join(dataDir, "todo.txt"), "utf8"), "new");
 
   const read = await request(port, "/api/notes/todo");
   assert.deepEqual(read.json, {
     name: "todo",
     content: "new",
+    revision: updated.json.revision,
     updatedAt: updated.json.updatedAt,
   });
 });

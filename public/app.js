@@ -22,6 +22,7 @@ import {
   toRichHtml,
 } from "./note-formats.js";
 import { copyToClipboard } from "./clipboard.js";
+import { createNoteSync } from "./sync.js";
 
 const SHORTCUTS = [
   { keys: "h j k l / arrows", description: "move left, down, up, right" },
@@ -106,16 +107,22 @@ const copyFeedbackEl = document.getElementById("copy-feedback");
 
 const editor = new Editor("");
 
-let currentName = null;
-let lastSavedContent = "";
 let saveStatus = "";
-let saveTimer = null;
-let saving = false;
-let saveQueued = false;
 let modal = null;
 let charWidth = 0;
 let copyAttempt = 0;
 let copyFeedbackTimer = null;
+
+const sync = createNoteSync({
+  editor,
+  requestJson,
+  setStatus: setSaveStatus,
+  onReload: render,
+  onNoteChanged: updateTitle,
+  isBlocked: () => Boolean(modal),
+  getScrollTop,
+  setScrollTop,
+});
 
 const THEME_STORAGE_KEY = "notes-theme";
 const darkQuery = window.matchMedia("(prefers-color-scheme: dark)");
@@ -163,7 +170,9 @@ function requestJson(url, options) {
       data = null;
     }
     if (!response.ok) {
-      throw new Error(data?.error || `Request failed (${response.status})`);
+      const error = new Error(data?.error || `Request failed (${response.status})`);
+      error.status = response.status;
+      throw error;
     }
     return data;
   });
@@ -212,7 +221,7 @@ function measureCharWidth() {
 }
 
 function updateTitle() {
-  const label = currentName ?? "Notes";
+  const label = sync.currentName ?? "Notes";
   const available = titleEl.clientWidth || 80 * measureCharWidth();
   const maxChars = Math.max(1, Math.floor(available / measureCharWidth()));
   titleEl.textContent = truncateMiddle(label, maxChars);
@@ -503,62 +512,12 @@ function render() {
   syncMobileInputPosition();
 }
 
-function scheduleSave() {
-  clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => {
-    saveTimer = null;
-    saveNow();
-  }, 400);
-}
-
-async function saveNow() {
-  if (!currentName) return true;
-  clearTimeout(saveTimer);
-  saveTimer = null;
-
-  if (editor.text === lastSavedContent) {
-    setSaveStatus("");
-    return true;
-  }
-  if (saving) {
-    saveQueued = true;
-    return true;
-  }
-
-  const name = currentName;
-  const content = editor.text;
-  saving = true;
-
-  try {
-    const saved = await requestJson(
-      `/api/notes/${encodeURIComponent(name)}`,
-      jsonOptions("PUT", { content }),
-    );
-    if (name === currentName) {
-      lastSavedContent = saved?.content ?? content;
-      if (editor.text === lastSavedContent) {
-        setSaveStatus("");
-      } else {
-        scheduleSave();
-      }
-    }
-    return true;
-  } catch (error) {
-    if (name === currentName) setSaveStatus(`save failed: ${error.message}`);
-    return false;
-  } finally {
-    saving = false;
-    if (saveQueued) {
-      saveQueued = false;
-      if (editor.text !== lastSavedContent) saveNow();
-    }
-  }
+function saveNow() {
+  return sync.saveNow();
 }
 
 function markChanged() {
-  if (!currentName) return;
-  if (editor.text === lastSavedContent) return;
-  scheduleSave();
+  sync.noteChanged();
 }
 
 function handleEditorKey(key) {
@@ -885,12 +844,8 @@ function openCopyModal() {
 async function openNote(name) {
   try {
     const note = await requestJson(`/api/notes/${encodeURIComponent(name)}`);
-    currentName = note.name;
     editor.setContent(note.content ?? "");
-    lastSavedContent = editor.text;
-    clearTimeout(saveTimer);
-    saveTimer = null;
-    setSaveStatus("");
+    sync.adoptNote(note);
     render();
     return true;
   } catch (error) {
@@ -905,12 +860,8 @@ async function createNote(name) {
       "/api/notes",
       jsonOptions("POST", { name, content: "" }),
     );
-    currentName = created.name;
     editor.setContent(created.content ?? "");
-    lastSavedContent = editor.text;
-    clearTimeout(saveTimer);
-    saveTimer = null;
-    setSaveStatus("");
+    sync.adoptNote(created);
     render();
     return true;
   } catch (error) {
@@ -930,7 +881,7 @@ async function openLastOpenedOrPicker() {
 }
 
 async function openPicker() {
-  if (currentName && editor.text !== lastSavedContent) {
+  if (sync.isDirty()) {
     const saved = await saveNow();
     if (!saved) return;
   }
@@ -956,27 +907,25 @@ function openShortcuts() {
 }
 
 async function renameCurrentNote() {
-  if (!currentName) return;
-  const answer = window.prompt("Rename note", currentName);
+  if (!sync.currentName) return;
+  const answer = window.prompt("Rename note", sync.currentName);
   if (answer === null) return;
   const newName = answer.trim();
-  if (!newName || newName === currentName) return;
+  if (!newName || newName === sync.currentName) return;
 
-  if (editor.text !== lastSavedContent) {
+  if (sync.isDirty()) {
     const saved = await saveNow();
     if (!saved) return;
   }
 
-  const oldName = currentName;
+  const oldName = sync.currentName;
   try {
     const renamed = await requestJson(
       `/api/notes/${encodeURIComponent(oldName)}`,
       jsonOptions("PATCH", { newName }),
     );
-    if (currentName === oldName) {
-      currentName = renamed.name;
-      updateTitle();
-      setSaveStatus("");
+    if (sync.currentName === oldName) {
+      sync.noteRenamed(renamed);
     }
   } catch (error) {
     setSaveStatus(`rename failed: ${error.message}`);
@@ -1084,11 +1033,23 @@ shortcutsButtonEl.addEventListener("click", () => openShortcuts());
 copyManualCloseEl.addEventListener("click", () => closeModal());
 
 window.addEventListener("beforeunload", (event) => {
-  if (currentName && (editor.text !== lastSavedContent || saving)) {
+  if (sync.isDirty() || sync.isSaving()) {
     event.preventDefault();
     event.returnValue = "";
   }
 });
+
+window.addEventListener("focus", () => {
+  sync.refresh();
+});
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") sync.refresh();
+});
+
+setInterval(() => {
+  if (document.visibilityState === "visible") sync.refresh();
+}, 5000);
 
 window.addEventListener("resize", () => {
   charWidth = 0;

@@ -1,0 +1,242 @@
+# Notes API (v1)
+
+Plain-text notes shared with a human who may be editing the same note now. Every write through `/api/v1` leaves the human's last-opened note untouched.
+
+## Quick start
+
+Use the origin you fetched `/llms.txt` from as `NOTES_URL`. The API lives at `$NOTES_URL/api/v1`.
+
+1. Confirm `NOTES_URL` and `NOTES_API_TOKEN` are set in your environment.
+2. List notes to verify access:
+
+```sh
+curl -sS "$NOTES_URL/api/v1/notes" \
+  -H "Authorization: Bearer $NOTES_API_TOKEN"
+```
+
+## Authentication
+
+Send `Authorization: Bearer $NOTES_API_TOKEN` on every `/api/v1` request.
+
+The operator (Dani) sets `NOTES_API_TOKEN` in the server process or container environment and gives agents the same value in their environment. Generate a token with `openssl rand -hex 32`. Changing the token requires a server restart.
+
+If `NOTES_API_TOKEN` is missing from your environment, ask the operator for it. Keep the token secret. Never invent a token, print it in output, or write it into a note.
+
+## Choosing an operation
+
+| Goal | Operation |
+| --- | --- |
+| Find notes by recency | `GET /api/v1/notes` |
+| Find notes by text or name | `GET /api/v1/search?q=...` |
+| Read one note | `GET /api/v1/notes/:name` |
+| Create a new note | `POST /api/v1/notes` |
+| Add text to the end of a note | `POST /api/v1/notes/:name/append` |
+| Change part of a note | `PATCH /api/v1/notes/:name` |
+| Rewrite the whole note | `PUT /api/v1/notes/:name` |
+
+## Endpoints
+
+Every v1 write accepts a raw JSON body up to 1 MiB and resulting note content up to 512 KiB UTF-8. Long `revision` hashes in the responses below are shortened with `...`.
+
+### POST /api/v1/notes
+
+Create a note. Fails with `409 note_exists` if the note exists.
+
+Body fields: `name` (required string), `content` (optional string, defaults to `""`). Returns `201`.
+
+```sh
+curl -sS -X POST "$NOTES_URL/api/v1/notes" \
+  -H "Authorization: Bearer $NOTES_API_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"name":"daily log","content":"First line"}'
+```
+
+```json
+{"name":"daily log","content":"First line","revision":"2361df10...6a8a","updatedAt":"2026-12-17T20:11:45.207Z"}
+```
+
+### GET /api/v1/notes
+
+List notes sorted newest first by `updatedAt`, then by `name`.
+
+Query parameters: `limit` (optional integer from 1 to 200, defaults to 50). Returns `200`.
+
+```sh
+curl -sS "$NOTES_URL/api/v1/notes?limit=10" \
+  -H "Authorization: Bearer $NOTES_API_TOKEN"
+```
+
+```json
+{"notes":[{"name":"daily log","updatedAt":"2026-12-17T20:11:45.207Z"}]}
+```
+
+### GET /api/v1/notes/:name
+
+Read one note and its current `revision`. Returns `200`.
+
+```sh
+curl -sS "$NOTES_URL/api/v1/notes/daily%20log" \
+  -H "Authorization: Bearer $NOTES_API_TOKEN"
+```
+
+```json
+{"name":"daily log","content":"First line","revision":"2361df10...6a8a","updatedAt":"2026-12-17T20:11:45.207Z"}
+```
+
+### POST /api/v1/notes/:name/append
+
+Append text to the end of a note. Inserts a single `\n` before `text` when the note is non-empty and does not end with `\n`. Needs no `revision`.
+
+Body fields: `text` (required non-empty string), `create` (optional boolean, defaults to `false`; set `true` to create a missing note). Returns `200`.
+
+```sh
+curl -sS -X POST "$NOTES_URL/api/v1/notes/daily%20log/append" \
+  -H "Authorization: Bearer $NOTES_API_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"text":"Second line"}'
+```
+
+```json
+{"name":"daily log","content":"First line\nSecond line","revision":"4e8e1537...a308","updatedAt":"2026-12-17T20:11:45.245Z"}
+```
+
+### PATCH /api/v1/notes/:name
+
+Replace one exact substring in a note. `oldText` must appear literally once in the note. Needs no `revision`, though you may pass `revision` to guard against concurrent edits.
+
+Body fields: `oldText` (required non-empty string), `newText` (required string), `revision` (optional string). Returns `200`.
+
+```sh
+curl -sS -X PATCH "$NOTES_URL/api/v1/notes/daily%20log" \
+  -H "Authorization: Bearer $NOTES_API_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"oldText":"Second line","newText":"Second line (done)"}'
+```
+
+```json
+{"name":"daily log","content":"First line\nSecond line (done)","revision":"53553503...0b67","updatedAt":"2026-12-17T20:11:45.257Z"}
+```
+
+### GET /api/v1/search
+
+Search note names and content with a case-insensitive literal substring match, sorted newest first. Returns up to 5 matching lines per note, each `text` truncated to 200 characters. When only the note name matches, `matches` is `[]`.
+
+Query parameters: `q` (required non-empty string after trimming), `limit` (optional integer from 1 to 200, defaults to 50). Returns `200`.
+
+```sh
+curl -sS "$NOTES_URL/api/v1/search?q=done&limit=10" \
+  -H "Authorization: Bearer $NOTES_API_TOKEN"
+```
+
+```json
+{"results":[{"name":"daily log","updatedAt":"2026-12-17T20:11:45.257Z","matches":[{"line":2,"text":"Second line (done)"}]}]}
+```
+
+### PUT /api/v1/notes/:name
+
+Replace the full content of an existing note. Never creates a note.
+
+Body fields: `content` (required string), `revision` (required string from a prior read or write). Returns `200`.
+
+```sh
+jq -n --arg content "Rewritten note" --arg revision "$REV" \
+  '{content: $content, revision: $revision}' \
+| curl -sS -X PUT "$NOTES_URL/api/v1/notes/daily%20log" \
+  -H "Authorization: Bearer $NOTES_API_TOKEN" \
+  -H "Content-Type: application/json" \
+  --data-binary @-
+```
+
+```json
+{"name":"daily log","content":"Rewritten note","revision":"8b0640f9...b9a8","updatedAt":"2026-12-17T20:11:45.293Z"}
+```
+
+## Names and safe JSON
+
+Percent-encode note names in URL paths, such as `daily%20log` for `daily log`. Note naming rules:
+
+- Leading and trailing whitespace is trimmed.
+- Trailing `.txt` suffixes are stripped repeatedly.
+- Length must be 1 to 200 characters after trimming.
+- Names cannot start with `.` or contain `/`, `\`, `..`, or a null byte.
+
+For multi-line or quote-heavy text, build JSON with `jq` and pipe it to `curl --data-binary @-`:
+
+```sh
+jq -n --arg old "$OLD" --arg new "$NEW" '{oldText: $old, newText: $new}' \
+| curl -sS -X PATCH "$NOTES_URL/api/v1/notes/daily%20log" \
+  -H "Authorization: Bearer $NOTES_API_TOKEN" \
+  -H "Content-Type: application/json" \
+  --data-binary @-
+```
+
+To read raw text from stdin into a JSON string, use `jq -Rs`:
+
+```sh
+printf 'Line with "quotes"\nAnd a second line\n' \
+| jq -Rs '{text: .}' \
+| curl -sS -X POST "$NOTES_URL/api/v1/notes/daily%20log/append" \
+  -H "Authorization: Bearer $NOTES_API_TOKEN" \
+  -H "Content-Type: application/json" \
+  --data-binary @-
+```
+
+```json
+{"name":"daily log","content":"Rewritten note\nLine with \"quotes\"\nAnd a second line\n","revision":"600c9702...88a9","updatedAt":"2026-12-17T20:11:45.318Z"}
+```
+
+## Conflicts and retries
+
+`revision` is the 64-character lowercase hex SHA-256 hash of the note's UTF-8 content.
+
+For a full rewrite with `PUT`:
+
+1. Read the note with `GET /api/v1/notes/:name` to get `content` and `revision`.
+2. Compute the new content from what you read.
+3. Send `PUT /api/v1/notes/:name` with `content` and `revision`.
+
+If someone edited the note between your read and your write, the server returns `409 revision_conflict` with `currentRevision`:
+
+```json
+{"error":"Revision conflict","code":"revision_conflict","docs":"/llms.txt","currentRevision":"8b0640f9...b9a8"}
+```
+
+On `revision_conflict`, read the note again, reapply your change to the new content, and retry with the new revision. Never resend your old content with `currentRevision`, because that overwrites the concurrent edit.
+
+`PATCH` and `POST .../append` need no revision.
+
+`POST .../append` is not idempotent. If an append request times out or drops, read the note first and check whether your text is already there before appending again.
+
+## Errors
+
+Every v1 error returns JSON with `error`, `code`, and `docs` (`"/llms.txt"`).
+
+| Status | Code | Meaning | Next step |
+| --- | --- | --- | --- |
+| 400 | `invalid_json` | Request body is not valid JSON | Build the body with `jq` and retry |
+| 400 | `invalid_body` | JSON body is not an object | Send a JSON object (`{...}`) |
+| 400 | `invalid_name` | Name breaks naming rules or URL encoding | Fix the name and percent-encode it |
+| 400 | `invalid_content` | `content` (POST/PUT) or `newText` (PATCH) is not a string | Pass a string value |
+| 400 | `invalid_text` | `text` in append is missing, empty, or not a string | Pass a non-empty string |
+| 400 | `invalid_old_text` | `oldText` in PATCH is missing, empty, or not a string | Pass a non-empty string |
+| 400 | `invalid_query` | `q` in search is missing or whitespace | Pass a non-empty `q` query parameter |
+| 400 | `invalid_limit` | `limit` is not an integer from 1 to 200 | Pass an integer from 1 to 200 or omit `limit` |
+| 400 | `revision_required` | PUT request omitted a string `revision` | Read the note first and include its `revision` |
+| 401 | `unauthorized` | Bearer token is missing or wrong | Check `NOTES_API_TOKEN` or ask the operator |
+| 404 | `note_not_found` | Note does not exist | List notes, create it, or append with `"create": true` |
+| 404 | `route_not_found` | Path does not match any v1 endpoint | Check the endpoint path and ensure the note name contains no `/` |
+| 405 | `method_not_allowed` | HTTP method is not allowed on this path | Use a method from the `Allow` response header |
+| 409 | `note_exists` | Note already exists on create | Read, append, or PATCH the existing note |
+| 409 | `revision_conflict` | Note changed since the given `revision` | Read again, reapply your edit, and retry |
+| 409 | `text_not_found` | `oldText` did not match the note | Read the note and copy the current text |
+| 409 | `text_not_unique` | `oldText` matched more than once | Include more surrounding lines in `oldText` |
+| 413 | `note_too_large` | Resulting note exceeds 512 KiB UTF-8 | Shorten the text or split across notes |
+| 413 | `payload_too_large` | Raw HTTP request body exceeds 1 MiB | Send a smaller request body |
+| 500 | `internal_error` | Unexpected server error | Read before retrying writes, or report to the operator |
+| 503 | `api_disabled` | Server has no `NOTES_API_TOKEN` set | Ask the operator to set `NOTES_API_TOKEN` and restart |
+
+## Not available
+
+Delete and rename are not available through `/api/v1`.
+
+Use `/api/v1` exclusively. The web UI's `/api/notes` routes change which note the human sees next and can overwrite text without a revision check.
