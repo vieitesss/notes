@@ -54,6 +54,13 @@ function revisionOf(content) {
   return createHash("sha256").update(content, "utf8").digest("hex");
 }
 
+function assertRevision(current, revision) {
+  const currentRevision = revisionOf(current);
+  if (currentRevision !== revision) {
+    throw new StoreError("REVISION_CONFLICT", "Revision conflict", { currentRevision });
+  }
+}
+
 export function createStore(dataDir) {
   mkdirSync(dataDir, { recursive: true });
 
@@ -178,10 +185,7 @@ export function createStore(dataDir) {
         if (current === null) {
           throw new StoreError("NOT_FOUND", "Note not found");
         }
-        const currentRevision = revisionOf(current);
-        if (currentRevision !== revision) {
-          throw new StoreError("REVISION_CONFLICT", "Revision conflict", { currentRevision });
-        }
+        assertRevision(current, revision);
       }
       await writeAtomic(notePath(normalized), content);
       return noteResult(normalized, content);
@@ -223,10 +227,7 @@ export function createStore(dataDir) {
         throw new StoreError("NOT_FOUND", "Note not found");
       }
       if (revision !== undefined) {
-        const currentRevision = revisionOf(current);
-        if (currentRevision !== revision) {
-          throw new StoreError("REVISION_CONFLICT", "Revision conflict", { currentRevision });
-        }
+        assertRevision(current, revision);
       }
       const first = current.indexOf(oldText);
       if (first === -1) {
