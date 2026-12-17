@@ -182,8 +182,14 @@ function setSaveStatus(text) {
   saveStatusEl.textContent = text;
 }
 
-function showCopyFeedback(message) {
+function clearCopyFeedback() {
   clearTimeout(copyFeedbackTimer);
+  copyFeedbackTimer = null;
+  copyFeedbackEl.textContent = "";
+}
+
+function showCopyFeedback(message) {
+  clearCopyFeedback();
   copyFeedbackEl.textContent = message;
   copyFeedbackTimer = setTimeout(() => {
     copyFeedbackTimer = null;
@@ -839,6 +845,7 @@ function feedbackForCopy(format, copied) {
 }
 
 function copyNote(format) {
+  clearCopyFeedback();
   const markdown = editor.text;
   if (markdown.trim() === "") {
     closeModal();
