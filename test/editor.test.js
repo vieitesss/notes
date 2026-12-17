@@ -439,3 +439,31 @@ test("setContent replaces the buffer and resets editor state", () => {
   assert.deepEqual([editor.line, editor.col], [0, 0]);
   assert.equal(editor.searchQuery, "");
 });
+
+test("vertical moves / keep the wanted column across shorter lines", () => {
+  const editor = new Editor("a".repeat(20) + "\n\nabc\n" + "b".repeat(20));
+  press(editor, "G", ..."l".repeat(10), "k");
+  assert.deepEqual([editor.line, editor.col], [2, 2]);
+  press(editor, "k");
+  assert.deepEqual([editor.line, editor.col], [1, 0]);
+  press(editor, "k");
+  assert.deepEqual([editor.line, editor.col], [0, 10]);
+});
+
+test("vertical moves / a horizontal move resets the wanted column", () => {
+  const editor = new Editor("a".repeat(20) + "\nabc\n" + "b".repeat(20));
+  press(editor, ..."l".repeat(10), "j", "h", "j");
+  assert.deepEqual([editor.line, editor.col], [2, 1]);
+});
+
+test("vertical moves / $ sticks to the end of each line", () => {
+  const editor = new Editor("abc\n\nabcdefgh");
+  press(editor, "$", "j", "j");
+  assert.deepEqual([editor.line, editor.col], [2, 7]);
+});
+
+test("vertical moves / arrows keep the wanted column in insert mode", () => {
+  const editor = new Editor("abcdef\n\nabcdef");
+  press(editor, "A", "ArrowDown", "ArrowDown");
+  assert.deepEqual([editor.line, editor.col], [2, 6]);
+});

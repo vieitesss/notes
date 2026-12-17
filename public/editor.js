@@ -103,6 +103,7 @@ export class Editor {
     this._lines = normalizeLines(text);
     this._line = 0;
     this._col = 0;
+    this._wantedCol = 0;
     this._mode = MODES.NORMAL;
     this._undoStack = [];
     this._pending = "";
@@ -118,6 +119,14 @@ export class Editor {
     if (key === "Space") key = " ";
     if (key === "Ctrl+s") return ACTIONS.SAVE;
 
+    // Vertical moves and `$` keep their own wanted column; other keys reset it.
+    this._keepWantedCol = false;
+    const action = this._dispatchKey(key);
+    if (!this._keepWantedCol && action === null) this._wantedCol = this._col;
+    return action;
+  }
+
+  _dispatchKey(key) {
     if (this._mode === MODES.INSERT) return this._handleInsert(key);
     if (this._mode === MODES.SEARCH) return this._handleSearch(key);
     return this._handleNormal(key);
@@ -167,6 +176,8 @@ export class Editor {
         return null;
       case "$":
         this._col = this._maxNormalCol(this._line);
+        this._wantedCol = Infinity;
+        this._keepWantedCol = true;
         return null;
       case "gg":
         this._setCursor(0, 0);
@@ -333,7 +344,8 @@ export class Editor {
 
   _moveVertical(delta) {
     this._line = Math.min(Math.max(0, this._line + delta), this._lines.length - 1);
-    this._col = Math.min(this._col, this._maxColForCurrentMode(this._line));
+    this._col = Math.min(this._wantedCol, this._maxColForCurrentMode(this._line));
+    this._keepWantedCol = true;
   }
 
   _toOffset(line, col) {
