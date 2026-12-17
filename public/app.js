@@ -3,6 +3,8 @@ import {
   Editor,
   MODES,
   filterItems,
+  isMobileEnvironment,
+  nodeOffsetToColumn,
   relativeLineNumbers,
   truncateMiddle,
 } from "./editor.js";
@@ -187,9 +189,61 @@ function renderLine(lineText, isCurrent) {
   return lineEl;
 }
 
-function renderBufferRow(gutterText, lineEl, isCurrent) {
+function syncMobileMode() {
+  const mobile = isMobileEnvironment({
+    userAgentData: navigator.userAgentData,
+    userAgent: navigator.userAgent,
+    matchMedia: typeof window.matchMedia === "function" ? window.matchMedia.bind(window) : undefined,
+    innerWidth: window.innerWidth,
+  });
+  editor.setInsertOnly(mobile);
+}
+
+function caretPointFromClient(clientX, clientY) {
+  if (typeof document.caretPositionFromPoint === "function") {
+    const pos = document.caretPositionFromPoint(clientX, clientY);
+    if (pos) return { node: pos.offsetNode, offset: pos.offset };
+  }
+  if (typeof document.caretRangeFromPoint === "function") {
+    const range = document.caretRangeFromPoint(clientX, clientY);
+    if (range) return { node: range.startContainer, offset: range.startOffset };
+  }
+  return null;
+}
+
+function handleBufferClick(event) {
+  if (modal) return;
+  const target = event.target instanceof Element ? event.target : event.target?.parentElement;
+  const rowEl = target?.closest?.(".buffer-row");
+
+  if (!rowEl || rowEl.dataset.line === undefined) {
+    const lastLine = editor.lines.length - 1;
+    editor.setCursor(lastLine, editor.lines[lastLine].length);
+    render();
+    return;
+  }
+
+  const lineIndex = Number(rowEl.dataset.line);
+  const lineEl = rowEl.querySelector(".line");
+  const lineLength = editor.lines[lineIndex]?.length ?? 0;
+
+  let col = 0;
+  if (!target.closest(".gutter") && lineEl) {
+    const point = caretPointFromClient(event.clientX, event.clientY);
+    const resolved = point
+      ? nodeOffsetToColumn(lineEl, point.node, point.offset, lineLength)
+      : null;
+    col = resolved !== null ? resolved : lineLength;
+  }
+
+  editor.setCursor(lineIndex, col);
+  render();
+}
+
+function renderBufferRow(gutterText, lineEl, isCurrent, lineIndex = null) {
   const rowEl = document.createElement("div");
   rowEl.className = "buffer-row";
+  if (lineIndex !== null) rowEl.dataset.line = String(lineIndex);
   const gutterEl = document.createElement("span");
   gutterEl.className = isCurrent ? "gutter current" : "gutter";
   gutterEl.textContent = gutterText;
@@ -212,6 +266,7 @@ function render() {
         String(numbers[index]),
         renderLine(lines[index], isCurrent),
         isCurrent,
+        index,
       ),
     );
   }
@@ -559,6 +614,8 @@ overlayEl.addEventListener("click", (event) => {
   if (event.target === overlayEl) closeModal();
 });
 
+bufferEl.addEventListener("click", handleBufferClick);
+
 shortcutsButtonEl.addEventListener("click", () => openShortcuts());
 
 window.addEventListener("beforeunload", (event) => {
@@ -570,9 +627,11 @@ window.addEventListener("beforeunload", (event) => {
 
 window.addEventListener("resize", () => {
   charWidth = 0;
+  syncMobileMode();
   render();
 });
 
 applyStoredTheme();
+syncMobileMode();
 render();
 openPicker();

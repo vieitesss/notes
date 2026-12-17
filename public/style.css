@@ -116,6 +116,7 @@ body {
   padding-right: 1ch;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  cursor: text;
 }
 
 .cursor {

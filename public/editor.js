@@ -11,6 +11,77 @@ export const ACTIONS = Object.freeze({
   SAVE: "save",
 });
 
+export const MOBILE_BREAKPOINT = 768;
+
+const MOBILE_UA_RE =
+  /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i;
+
+export function isMobileEnvironment({
+  userAgentData,
+  userAgent = "",
+  matchMedia,
+  innerWidth,
+} = {}) {
+  if (userAgentData?.mobile === true) return true;
+  if (typeof matchMedia === "function" && matchMedia("(pointer: coarse)")?.matches) {
+    return true;
+  }
+  if (MOBILE_UA_RE.test(String(userAgent))) return true;
+  if (typeof matchMedia === "function") {
+    return Boolean(matchMedia(`(max-width: ${MOBILE_BREAKPOINT}px)`)?.matches);
+  }
+  if (Number.isFinite(innerWidth)) {
+    return innerWidth <= MOBILE_BREAKPOINT;
+  }
+  return false;
+}
+
+export function nodeOffsetToColumn(lineEl, targetNode, targetOffset, lineLength) {
+  let col = 0;
+
+  function nodeLogicalLength(node) {
+    if (node.nodeType === 3) return (node.nodeValue ?? "").length;
+    if (node.classList?.contains("cursor")) {
+      if (node.classList.contains("insert")) return 0;
+      return col < lineLength ? 1 : 0;
+    }
+    return (node.textContent ?? "").length;
+  }
+
+  const children = lineEl.childNodes;
+  if (targetNode === lineEl) {
+    const limit = Math.min(Math.max(0, targetOffset), children.length);
+    for (let i = 0; i < limit; i++) {
+      col += nodeLogicalLength(children[i]);
+    }
+    return Math.min(col, lineLength);
+  }
+
+  for (const child of children) {
+    if (child === targetNode) {
+      if (child.nodeType === 3) {
+        return Math.min(col + Math.max(0, targetOffset), lineLength);
+      }
+      return Math.min(
+        col + (targetOffset > 0 ? nodeLogicalLength(child) : 0),
+        lineLength,
+      );
+    }
+    if (typeof child.contains === "function" && child.contains(targetNode)) {
+      if (child.classList?.contains("cursor") && !child.classList.contains("insert")) {
+        return Math.min(
+          col + (col < lineLength ? Math.min(Math.max(0, targetOffset), 1) : 0),
+          lineLength,
+        );
+      }
+      return Math.min(col + Math.max(0, targetOffset), lineLength);
+    }
+    col += nodeLogicalLength(child);
+  }
+
+  return null;
+}
+
 export function relativeLineNumbers(lineCount, cursorLine) {
   const count = Math.max(0, Math.floor(lineCount));
   if (count === 0) return [];
@@ -57,11 +128,12 @@ function isSpace(char) {
 }
 
 export class Editor {
-  constructor(text = "") {
+  constructor(text = "", { insertOnly = false } = {}) {
     this._lines = [""];
     this._line = 0;
     this._col = 0;
-    this._mode = MODES.NORMAL;
+    this._insertOnly = Boolean(insertOnly);
+    this._mode = this._insertOnly ? MODES.INSERT : MODES.NORMAL;
     this._undoStack = [];
     this._pending = "";
     this._searchQuery = "";
@@ -69,6 +141,27 @@ export class Editor {
     this._searchOrigin = null;
     this._insertDirty = false;
     this.setContent(text);
+  }
+
+  get insertOnly() {
+    return this._insertOnly;
+  }
+
+  setInsertOnly(enabled) {
+    this._insertOnly = Boolean(enabled);
+    if (this._insertOnly && this._mode !== MODES.INSERT) {
+      this._pending = "";
+      this._searchQuery = "";
+      this._searchOrigin = null;
+      this._insertDirty = false;
+      this._mode = MODES.INSERT;
+    }
+  }
+
+  setCursor(line, col) {
+    this._pending = "";
+    this._setCursor(line, col);
+    this._wantedCol = this._col;
   }
 
   get mode() {
@@ -104,7 +197,7 @@ export class Editor {
     this._line = 0;
     this._col = 0;
     this._wantedCol = 0;
-    this._mode = MODES.NORMAL;
+    this._mode = this._insertOnly ? MODES.INSERT : MODES.NORMAL;
     this._undoStack = [];
     this._pending = "";
     this._searchQuery = "";
@@ -247,6 +340,7 @@ export class Editor {
 
   _handleInsert(key) {
     if (key === "Escape") {
+      if (this._insertOnly) return null;
       if (!this._insertDirty) this._undoStack.pop();
       if (this._insertDirty && this._col > 0) this._col -= 1;
       this._col = Math.min(this._col, this._maxNormalCol(this._line));
@@ -546,7 +640,7 @@ export class Editor {
     this._lines = state.lines.slice();
     this._line = Math.min(state.line, this._lines.length - 1);
     this._col = Math.min(state.col, this._maxNormalCol(this._line));
-    this._mode = MODES.NORMAL;
+    this._mode = this._insertOnly ? MODES.INSERT : MODES.NORMAL;
     this._pending = "";
     this._insertDirty = false;
   }

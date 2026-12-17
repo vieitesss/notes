@@ -3,8 +3,11 @@ import assert from "node:assert/strict";
 import {
   ACTIONS,
   Editor,
+  MOBILE_BREAKPOINT,
   MODES,
   filterItems,
+  isMobileEnvironment,
+  nodeOffsetToColumn,
   relativeLineNumbers,
   truncateMiddle,
 } from "../public/editor.js";
@@ -466,4 +469,136 @@ test("vertical moves / arrows keep the wanted column in insert mode", () => {
   const editor = new Editor("abcdef\n\nabcdef");
   press(editor, "A", "ArrowDown", "ArrowDown");
   assert.deepEqual([editor.line, editor.col], [2, 6]);
+});
+
+test("isMobileEnvironment detects mobile signals and falls back to small-screen breakpoint", () => {
+  assert.equal(isMobileEnvironment({ userAgentData: { mobile: true }, innerWidth: 1400 }), true);
+  assert.equal(
+    isMobileEnvironment({
+      matchMedia: (q) => ({ matches: q === "(pointer: coarse)" }),
+      innerWidth: 1400,
+    }),
+    true,
+  );
+  assert.equal(
+    isMobileEnvironment({ userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0)", innerWidth: 1400 }),
+    true,
+  );
+  assert.equal(
+    isMobileEnvironment({
+      matchMedia: (q) => ({ matches: q === `(max-width: ${MOBILE_BREAKPOINT}px)` }),
+      innerWidth: 500,
+    }),
+    true,
+  );
+  assert.equal(isMobileEnvironment({ innerWidth: MOBILE_BREAKPOINT }), true);
+  assert.equal(isMobileEnvironment({ innerWidth: MOBILE_BREAKPOINT + 1 }), false);
+  assert.equal(
+    isMobileEnvironment({
+      userAgentData: { mobile: false },
+      userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
+      matchMedia: () => ({ matches: false }),
+      innerWidth: 1280,
+    }),
+    false,
+  );
+});
+
+test("insertOnly mode forces insert mode and prevents leaving it", () => {
+  const editor = new Editor("hello", { insertOnly: true });
+  assert.equal(editor.mode, MODES.INSERT);
+  assert.equal(editor.insertOnly, true);
+
+  press(editor, "a", "b", "Escape");
+  assert.equal(editor.mode, MODES.INSERT);
+  assert.equal(editor.text, "abhello");
+  assert.deepEqual([editor.line, editor.col], [0, 2]);
+
+  editor.setContent("next note");
+  assert.equal(editor.mode, MODES.INSERT);
+  assert.deepEqual([editor.line, editor.col], [0, 0]);
+
+  editor.setInsertOnly(false);
+  assert.equal(editor.insertOnly, false);
+  press(editor, "Escape");
+  assert.equal(editor.mode, MODES.NORMAL);
+});
+
+test("setInsertOnly(true) forces insert mode from normal and search modes", () => {
+  const editor = new Editor("foo bar");
+  assert.equal(editor.mode, MODES.NORMAL);
+  press(editor, "/", "f");
+  assert.equal(editor.mode, MODES.SEARCH);
+
+  editor.setInsertOnly(true);
+  assert.equal(editor.mode, MODES.INSERT);
+  assert.equal(editor.searchQuery, "");
+  press(editor, "Escape");
+  assert.equal(editor.mode, MODES.INSERT);
+});
+
+test("setCursor moves cursor to exact position, clamps bounds, and updates wantedCol", () => {
+  const editor = new Editor("short\nlonger line\nx", { insertOnly: true });
+  editor.setCursor(1, 11);
+  assert.deepEqual([editor.line, editor.col], [1, 11]);
+
+  // Clamps out of bounds
+  editor.setCursor(99, 99);
+  assert.deepEqual([editor.line, editor.col], [2, 1]);
+  editor.setCursor(-5, -3);
+  assert.deepEqual([editor.line, editor.col], [0, 0]);
+
+  // Updates wantedCol for vertical movement
+  editor.setCursor(1, 5);
+  press(editor, "ArrowUp");
+  assert.deepEqual([editor.line, editor.col], [0, 5]);
+
+  // Normal mode clamps to lineLength - 1
+  const normalEditor = new Editor("abc\ndef");
+  normalEditor.setCursor(0, 3);
+  assert.deepEqual([normalEditor.line, normalEditor.col], [0, 2]);
+});
+
+test("nodeOffsetToColumn maps DOM text/element offsets to logical columns", () => {
+  const textNode = (value) => ({ nodeType: 3, nodeValue: value });
+  const span = (classes, children = []) => ({
+    nodeType: 1,
+    classList: { contains: (c) => classes.includes(c) },
+    childNodes: children,
+    textContent: children.map((c) => c.nodeValue ?? c.textContent ?? "").join(""),
+    contains(node) {
+      return node === this || children.some((c) => c === node || c.contains?.(node));
+    },
+  });
+
+  // Non-current line (e.g. wrapped line with single text node)
+  const plainText = textNode("hello world wrapped");
+  const plainLine = span(["line"], [plainText]);
+  assert.equal(nodeOffsetToColumn(plainLine, plainText, 12, 19), 12);
+  assert.equal(nodeOffsetToColumn(plainLine, plainLine, 1, 19), 19);
+
+  // Current line in INSERT mode: "hel" + <span class="cursor insert"> + "lo world"
+  const before = textNode("hel");
+  const insertCursor = span(["cursor", "insert"]);
+  const after = textNode("lo world");
+  const insertLine = span(["line"], [before, insertCursor, after]);
+  assert.equal(nodeOffsetToColumn(insertLine, before, 2, 11), 2);
+  assert.equal(nodeOffsetToColumn(insertLine, after, 5, 11), 8);
+  assert.equal(nodeOffsetToColumn(insertLine, insertLine, 3, 11), 11);
+
+  // Current line in NORMAL mode: "he" + <span class="cursor">l</span> + "lo"
+  const nBefore = textNode("he");
+  const nCursorText = textNode("l");
+  const nCursor = span(["cursor"], [nCursorText]);
+  const nAfter = textNode("lo");
+  const normalLine = span(["line"], [nBefore, nCursor, nAfter]);
+  assert.equal(nodeOffsetToColumn(normalLine, nBefore, 1, 5), 1);
+  assert.equal(nodeOffsetToColumn(normalLine, nCursorText, 0, 5), 2);
+  assert.equal(nodeOffsetToColumn(normalLine, nAfter, 1, 5), 4);
+
+  // Empty line in NORMAL mode: <span class="cursor"> </span>
+  const emptyCursorText = textNode(" ");
+  const emptyCursor = span(["cursor"], [emptyCursorText]);
+  const emptyLine = span(["line"], [emptyCursor]);
+  assert.equal(nodeOffsetToColumn(emptyLine, emptyCursorText, 1, 0), 0);
 });
