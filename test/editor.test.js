@@ -30,6 +30,11 @@ test("truncateMiddle only truncates overflowing text and cuts in the middle", ()
   assert.equal(truncateMiddle("abcdefghij", 0), "");
 });
 
+test("truncateMiddle floors non-integer limits and rejects non-finite limits", () => {
+  assert.equal(truncateMiddle("abcdefghij", 4.9), "a...");
+  assert.equal(truncateMiddle("abcdefghij", NaN), "");
+});
+
 test("filterItems matches case-insensitively across strings and object fields", () => {
   const notes = ["shopping", "ideas", "work"];
   assert.deepEqual(filterItems(notes, "SHOP"), ["shopping"]);
@@ -207,6 +212,25 @@ test("u undoes character edits, line deletions and insert sessions", () => {
   assert.equal(deleted.text, "one\nthree");
   press(deleted, "u");
   assert.equal(deleted.text, "one\ntwo\nthree");
+});
+
+test("escaping insert mode without editing does not push a no-op undo snapshot", () => {
+  const editor = new Editor("abc");
+  press(editor, "x");
+  assert.equal(editor.text, "bc");
+  press(editor, "i", "Escape", "u");
+  assert.equal(editor.text, "abc");
+});
+
+test("escaping an unedited insert session at col > 0 keeps the cursor column", () => {
+  const editor = new Editor("abc");
+  press(editor, "l", "l");
+  assert.deepEqual([editor.line, editor.col], [0, 2]);
+  press(editor, "i");
+  assert.equal(editor.mode, MODES.INSERT);
+  press(editor, "Escape");
+  assert.equal(editor.mode, MODES.NORMAL);
+  assert.deepEqual([editor.line, editor.col], [0, 2]);
 });
 
 test("search mode / Enter, n and N move between matches and wrap", () => {
