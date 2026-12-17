@@ -9,6 +9,7 @@ export const ACTIONS = Object.freeze({
   OPEN_SHORTCUTS: "open-shortcuts",
   RENAME_NOTE: "rename-note",
   SAVE: "save",
+  CENTER_LINE: "center-line",
 });
 
 export const MOBILE_BREAKPOINT = 768;
@@ -58,6 +59,34 @@ export function computeScrollTopForCursor(scrollTop, containerRect, cursorRect) 
     return scrollTop + (cursorRect.bottom - containerRect.bottom);
   }
   return scrollTop;
+}
+
+export function computeScrollTopForCenter(
+  scrollTop,
+  containerRect,
+  cursorRect,
+  maxScrollTop = Infinity,
+) {
+  const base = Number.isFinite(scrollTop) ? scrollTop : 0;
+  const limit = Number.isFinite(maxScrollTop)
+    ? Math.max(0, maxScrollTop)
+    : Infinity;
+  const clamp = (value) => Math.min(Math.max(0, value), limit);
+  if (!containerRect || !cursorRect) return clamp(base);
+  const cursorCenter = (cursorRect.top + cursorRect.bottom) / 2;
+  const containerCenter = (containerRect.top + containerRect.bottom) / 2;
+  if (!Number.isFinite(cursorCenter) || !Number.isFinite(containerCenter)) {
+    return clamp(base);
+  }
+  return clamp(base + (cursorCenter - containerCenter));
+}
+
+export function computeScrollTailHeight(viewportHeight, lineHeight) {
+  const height = Number(viewportHeight);
+  const rowHeight = Number(lineHeight);
+  if (!Number.isFinite(height) || !Number.isFinite(rowHeight)) return 0;
+  if (height <= 0 || rowHeight <= 0) return 0;
+  return Math.max(0, height - rowHeight);
 }
 
 export function halfPageLinesForViewport(viewportHeight, lineHeight) {
@@ -111,6 +140,55 @@ export function deleteWordBackward(text, index = String(text ?? "").length) {
   while (start > 0 && !isSpace(value[start - 1])) start -= 1;
   return {
     text: value.slice(0, start) + value.slice(cursor),
+    index: start,
+  };
+}
+
+// Vim-style forward word deletion within a single line (never joins lines).
+// Word classes: whitespace, keyword characters, and punctuation. `dw` deletes
+// to the start of the next word with `count` steps, or to end of line. `cw`
+// changes to the end of the current word and leaves trailing whitespace alone;
+// when the cursor starts on whitespace, `cw` behaves like `dw` (deletes the
+// whitespace up to the next word or end of line).
+export function deleteWordForward(
+  text,
+  index = 0,
+  { count = 1, change = false } = {},
+) {
+  const value = String(text ?? "");
+  const start = Math.min(
+    Math.max(0, Number.isFinite(index) ? Math.floor(index) : 0),
+    value.length,
+  );
+  const steps = Math.max(1, Number.isFinite(count) ? Math.floor(count) : 1);
+  if (start >= value.length) return { text: value, index: start };
+
+  const startClass = wordClassAt(value, start);
+  let end = start;
+  if (change && startClass !== WORD_CLASS_SPACE) {
+    end = advanceOverWordRun(value, start, startClass);
+    for (let step = 1; step < steps && end < value.length; step++) {
+      let next = end;
+      while (
+        next < value.length &&
+        wordClassAt(value, next) === WORD_CLASS_SPACE
+      ) {
+        next += 1;
+      }
+      if (next >= value.length) break;
+      end = advanceOverWordRun(value, next, wordClassAt(value, next));
+    }
+  } else {
+    for (let step = 0; step < steps && end < value.length; step++) {
+      const next = nextWordStart(value, end);
+      if (next <= end) break;
+      end = next;
+    }
+  }
+
+  if (end <= start) return { text: value, index: start };
+  return {
+    text: value.slice(0, start) + value.slice(end),
     index: start,
   };
 }
@@ -212,6 +290,38 @@ function normalizeLines(text) {
 
 function isSpace(char) {
   return /\s/.test(char);
+}
+
+const WORD_CLASS_SPACE = 0;
+const WORD_CLASS_KEYWORD = 1;
+const WORD_CLASS_PUNCT = 2;
+const KEYWORD_CHAR_RE = /[\p{L}\p{N}_]/u;
+
+function wordClassAt(text, index) {
+  const char = text[index];
+  if (char === undefined || isSpace(char)) return WORD_CLASS_SPACE;
+  return KEYWORD_CHAR_RE.test(char) ? WORD_CLASS_KEYWORD : WORD_CLASS_PUNCT;
+}
+
+function advanceOverWordRun(text, index, wordClass) {
+  let cursor = index;
+  while (cursor < text.length && wordClassAt(text, cursor) === wordClass) {
+    cursor += 1;
+  }
+  return cursor;
+}
+
+function nextWordStart(text, index) {
+  if (index >= text.length) return text.length;
+  let cursor = index;
+  const wordClass = wordClassAt(text, cursor);
+  if (wordClass !== WORD_CLASS_SPACE) {
+    cursor = advanceOverWordRun(text, cursor, wordClass);
+  }
+  while (cursor < text.length && wordClassAt(text, cursor) === WORD_CLASS_SPACE) {
+    cursor += 1;
+  }
+  return cursor;
 }
 
 export class Editor {
@@ -369,11 +479,33 @@ export class Editor {
       this._deleteLine(count);
       return null;
     }
-    if (pending === "g" || pending === "d") {
+    if (pending === "d" && key === "w") {
+      const count = this._consumeCount();
+      this._lastCount = count;
+      this._deleteWordForward(count);
+      return null;
+    }
+    if (pending === "c" && key === "w") {
+      const count = this._consumeCount();
+      this._lastCount = count;
+      this._changeWordForward(count);
+      return null;
+    }
+    if (pending === "z" && key === "z") {
+      const count = this._consumeCount();
+      this._lastCount = count;
+      return ACTIONS.CENTER_LINE;
+    }
+    if (
+      pending === "g" ||
+      pending === "d" ||
+      pending === "c" ||
+      pending === "z"
+    ) {
       this._count = "";
     }
 
-    if (key === "g" || key === "d") {
+    if (key === "g" || key === "d" || key === "c" || key === "z") {
       this._pending = key;
       return null;
     }
@@ -449,6 +581,9 @@ export class Editor {
         return null;
       case "x":
         this._deleteChar(count);
+        return null;
+      case "s":
+        this._substitute(count);
         return null;
       case "dd":
         this._deleteLine(count);
@@ -786,6 +921,44 @@ export class Editor {
     const end = Math.min(lineText.length, this._col + count);
     this._lines[this._line] = lineText.slice(0, this._col) + lineText.slice(end);
     this._col = Math.min(this._col, this._maxNormalCol(this._line));
+  }
+
+  _substitute(count = 1) {
+    const lineText = this._lines[this._line];
+    const deleteCount = Math.max(1, Math.floor(Number(count) || 1));
+    const hasChar = this._col < lineText.length;
+    this._snapshot();
+    if (hasChar) {
+      const end = Math.min(lineText.length, this._col + deleteCount);
+      this._lines[this._line] =
+        lineText.slice(0, this._col) + lineText.slice(end);
+    }
+    this._col = Math.min(this._col, this._lines[this._line].length);
+    this._enterInsertMode();
+    if (hasChar) this._insertDirty = true;
+  }
+
+  _deleteWordForward(count = 1) {
+    const lineText = this._lines[this._line];
+    const result = deleteWordForward(lineText, this._col, { count });
+    if (result.text === lineText) return;
+    this._snapshot();
+    this._lines[this._line] = result.text;
+    this._col = Math.min(this._col, this._maxNormalCol(this._line));
+  }
+
+  _changeWordForward(count = 1) {
+    const lineText = this._lines[this._line];
+    const result = deleteWordForward(lineText, this._col, {
+      count,
+      change: true,
+    });
+    this._snapshot();
+    this._lines[this._line] = result.text;
+    this._col = Math.min(result.index, this._lines[this._line].length);
+    const changed = result.text !== lineText;
+    this._enterInsertMode();
+    if (changed) this._insertDirty = true;
   }
 
   _deleteLine(count = 1) {

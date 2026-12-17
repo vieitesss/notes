@@ -3,6 +3,8 @@ import {
   Editor,
   MODES,
   computeMobileInputPosition,
+  computeScrollTailHeight,
+  computeScrollTopForCenter,
   computeScrollTopForCursor,
   deleteWordBackward,
   filterItems,
@@ -34,6 +36,9 @@ const SHORTCUTS = [
   { keys: "o O", description: "open line below, open line above" },
   { keys: "C S", description: "change to end of line, change whole line" },
   { keys: "x dd u", description: "delete character, delete line, undo" },
+  { keys: "s", description: "substitute character (delete and insert)" },
+  { keys: "dw cw", description: "delete word, change word" },
+  { keys: "zz", description: "center cursor line" },
   { keys: "Ctrl+w", description: "delete previous word (insert)" },
   { keys: "Ctrl+u Ctrl+d", description: "scroll half page up or down" },
   { keys: "/ Enter n N", description: "search, confirm, next match, previous match" },
@@ -346,6 +351,21 @@ function scrollCursorIntoView() {
   }
 }
 
+function centerCursorLine() {
+  const cursorRect = getCursorRect();
+  if (!cursorRect) return;
+  const current = getScrollTop();
+  const nextScrollTop = computeScrollTopForCenter(
+    current,
+    visibleEditorRect(),
+    cursorRect,
+    maxScrollTop(),
+  );
+  if (nextScrollTop !== current) {
+    setScrollTop(nextScrollTop);
+  }
+}
+
 function viewportLineHeight() {
   return parseFloat(getComputedStyle(document.body).lineHeight) || 22;
 }
@@ -494,19 +514,19 @@ function render() {
   bufferEl.replaceChildren(fragment);
 
   const lineHeight = viewportLineHeight();
-  const availableHeight = availableEditorHeight();
-  const usedHeight =
-    bufferEl.lastElementChild.getBoundingClientRect().bottom -
-    bufferEl.firstElementChild.getBoundingClientRect().top;
-  const fillerCount = Math.max(
-    0,
-    Math.floor((availableHeight - usedHeight) / lineHeight),
+  const tailHeight = computeScrollTailHeight(
+    availableEditorHeight(),
+    lineHeight,
   );
+  const fillerCount = Math.max(0, Math.floor(tailHeight / lineHeight));
+  const tailEl = document.createElement("div");
+  tailEl.className = "buffer-tail";
   for (let index = 0; index < fillerCount; index++) {
     const emptyLine = document.createElement("span");
     emptyLine.className = "line";
-    bufferEl.appendChild(renderBufferRow("~", emptyLine, false));
+    tailEl.appendChild(renderBufferRow("~", emptyLine, false));
   }
+  bufferEl.appendChild(tailEl);
   setScrollTop(scrollTop);
   scrollCursorIntoView();
   syncMobileInputPosition();
@@ -545,6 +565,7 @@ function handleEditorKey(key) {
   else if (action === ACTIONS.OPEN_SHORTCUTS) openShortcuts();
   else if (action === ACTIONS.RENAME_NOTE) renameCurrentNote();
   else if (action === ACTIONS.SAVE) saveNow();
+  else if (action === ACTIONS.CENTER_LINE) centerCursorLine();
 }
 
 function keyFromEvent(event) {

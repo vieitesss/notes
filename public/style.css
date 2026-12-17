@@ -103,6 +103,18 @@ body {
   overflow-x: hidden;
 }
 
+.buffer-tail {
+  height: max(
+    0px,
+    calc(
+      var(--viewport-height, 100vh) - var(--title-height, 0px) -
+        var(--status-height, 0px) - 1.5em
+    )
+  );
+  overflow: hidden;
+  flex: none;
+}
+
 .mobile-input {
   position: fixed;
   top: 0;

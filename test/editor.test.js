@@ -6,8 +6,11 @@ import {
   MOBILE_BREAKPOINT,
   MODES,
   computeMobileInputPosition,
+  computeScrollTailHeight,
+  computeScrollTopForCenter,
   computeScrollTopForCursor,
   deleteWordBackward,
+  deleteWordForward,
   filterItems,
   focusMobileInput,
   formatPosition,
@@ -930,4 +933,262 @@ test("counts are plain text in insert and search modes", () => {
   press(editor, "/", "3", "Enter");
   assert.equal(editor.lastSearch, "3");
   assert.equal(editor.mode, MODES.NORMAL);
+});
+
+test("s deletes the character under the cursor and enters insert mode", () => {
+  const editor = new Editor("abc");
+  press(editor, "s");
+  assert.equal(editor.mode, MODES.INSERT);
+  assert.equal(editor.text, "bc");
+  assert.deepEqual([editor.line, editor.col], [0, 0]);
+  press(editor, "X");
+  assert.equal(editor.text, "Xbc");
+  press(editor, "Escape");
+  assert.equal(editor.mode, MODES.NORMAL);
+  assert.deepEqual([editor.line, editor.col], [0, 0]);
+  press(editor, "u");
+  assert.equal(editor.text, "abc");
+});
+
+test("s handles the last character, empty lines and counts without crashing", () => {
+  const last = new Editor("abc");
+  press(last, "$");
+  press(last, "s");
+  assert.equal(last.mode, MODES.INSERT);
+  assert.equal(last.text, "ab");
+  assert.deepEqual([last.line, last.col], [0, 2]);
+  press(last, "Z");
+  assert.equal(last.text, "abZ");
+  press(last, "Escape");
+  assert.equal(last.mode, MODES.NORMAL);
+  assert.deepEqual([last.line, last.col], [0, 2]);
+  press(last, "u");
+  assert.equal(last.text, "abc");
+
+  const clamped = new Editor("abc");
+  clamped.setCursor(0, 99);
+  assert.equal(clamped.col, 2);
+  press(clamped, "s");
+  assert.equal(clamped.mode, MODES.INSERT);
+  assert.equal(clamped.text, "ab");
+
+  const empty = new Editor("");
+  press(empty, "s");
+  assert.equal(empty.mode, MODES.INSERT);
+  assert.equal(empty.text, "");
+  assert.deepEqual([empty.line, empty.col], [0, 0]);
+  press(empty, "Escape");
+  assert.equal(empty.mode, MODES.NORMAL);
+  press(empty, "u");
+  assert.equal(empty.text, "");
+
+  const counted = new Editor("abcdef");
+  press(counted, "3", "s");
+  assert.equal(counted.mode, MODES.INSERT);
+  assert.equal(counted.text, "def");
+  assert.deepEqual([counted.line, counted.col], [0, 0]);
+});
+
+test("deleteWordForward models single-line Vim word classes for dw and cw", () => {
+  assert.deepEqual(deleteWordForward("one two three", 0), {
+    text: "two three",
+    index: 0,
+  });
+  assert.deepEqual(deleteWordForward("foo bar", 4, { change: true }), {
+    text: "foo ",
+    index: 4,
+  });
+  assert.deepEqual(deleteWordForward("foo.bar", 0), {
+    text: ".bar",
+    index: 0,
+  });
+  assert.deepEqual(deleteWordForward("  foo", 0, { change: true }), {
+    text: "foo",
+    index: 0,
+  });
+  assert.deepEqual(deleteWordForward("", 0), { text: "", index: 0 });
+});
+
+test("dw deletes to the start of the next word on the same line and stays normal", () => {
+  const editor = new Editor("one two three");
+  press(editor, "d", "w");
+  assert.equal(editor.mode, MODES.NORMAL);
+  assert.equal(editor.text, "two three");
+  assert.deepEqual([editor.line, editor.col], [0, 0]);
+  press(editor, "u");
+  assert.equal(editor.text, "one two three");
+
+  const mid = new Editor("one two");
+  press(mid, "l", "d", "w");
+  assert.equal(mid.text, "otwo");
+  assert.deepEqual([mid.line, mid.col], [0, 1]);
+
+  const counted = new Editor("foo bar baz");
+  press(counted, "2", "d", "w");
+  assert.equal(counted.text, "baz");
+  assert.equal(counted.mode, MODES.NORMAL);
+  assert.equal(counted.lastCount, 2);
+});
+
+test("dw handles line ends, whitespace, punctuation, empty lines and clamped cursor", () => {
+  const lastWord = new Editor("foo bar\nbaz qux");
+  press(lastWord, "w", "d", "w");
+  assert.equal(lastWord.text, "foo \nbaz qux");
+  assert.equal(lastWord.mode, MODES.NORMAL);
+  assert.deepEqual([lastWord.line, lastWord.col], [0, 3]);
+
+  const trailing = new Editor("foo bar  ");
+  press(trailing, "w", "d", "w");
+  assert.equal(trailing.text, "foo ");
+  assert.deepEqual([trailing.line, trailing.col], [0, 3]);
+
+  const spaces = new Editor("foo   bar");
+  press(spaces, "l", "l", "l", "d", "w");
+  assert.equal(spaces.text, "foobar");
+  assert.deepEqual([spaces.line, spaces.col], [0, 3]);
+
+  const punct = new Editor("foo.bar baz");
+  press(punct, "d", "w");
+  assert.equal(punct.text, ".bar baz");
+  press(punct, "d", "w");
+  assert.equal(punct.text, "bar baz");
+
+  const empty = new Editor("\nfoo");
+  press(empty, "d", "w");
+  assert.equal(empty.text, "\nfoo");
+  assert.equal(empty.mode, MODES.NORMAL);
+
+  const singleChar = new Editor("ab");
+  press(singleChar, "$", "d", "w");
+  assert.equal(singleChar.text, "a");
+  assert.deepEqual([singleChar.line, singleChar.col], [0, 0]);
+});
+
+test("cw deletes to end of word, keeps trailing whitespace, and enters insert mode", () => {
+  const editor = new Editor("one two");
+  press(editor, "c", "w");
+  assert.equal(editor.mode, MODES.INSERT);
+  assert.equal(editor.text, " two");
+  assert.deepEqual([editor.line, editor.col], [0, 0]);
+  press(editor, "X");
+  assert.equal(editor.text, "X two");
+  press(editor, "Escape", "u");
+  assert.equal(editor.text, "one two");
+
+  const lastWord = new Editor("foo bar\nbaz");
+  press(lastWord, "w", "c", "w");
+  assert.equal(lastWord.mode, MODES.INSERT);
+  assert.equal(lastWord.text, "foo \nbaz");
+  assert.deepEqual([lastWord.line, lastWord.col], [0, 4]);
+  press(lastWord, "X");
+  assert.equal(lastWord.text, "foo X\nbaz");
+  press(lastWord, "Escape");
+  assert.equal(lastWord.mode, MODES.NORMAL);
+  assert.deepEqual([lastWord.line, lastWord.col], [0, 4]);
+});
+
+test("cw handles leading/interior whitespace, punctuation, counts and empty lines", () => {
+  const leading = new Editor("  foo");
+  press(leading, "c", "w");
+  assert.equal(leading.mode, MODES.INSERT);
+  assert.equal(leading.text, "foo");
+  assert.deepEqual([leading.line, leading.col], [0, 0]);
+  press(leading, "X");
+  assert.equal(leading.text, "Xfoo");
+  press(leading, "Escape");
+
+  const spaces = new Editor("foo   bar");
+  press(spaces, "l", "l", "l", "c", "w");
+  assert.equal(spaces.mode, MODES.INSERT);
+  assert.equal(spaces.text, "foobar");
+  assert.deepEqual([spaces.line, spaces.col], [0, 3]);
+
+  const punct = new Editor("foo.bar");
+  press(punct, "c", "w");
+  assert.equal(punct.mode, MODES.INSERT);
+  assert.equal(punct.text, ".bar");
+  assert.deepEqual([punct.line, punct.col], [0, 0]);
+  press(punct, "Escape", "u");
+  assert.equal(punct.text, "foo.bar");
+
+  const counted = new Editor("foo bar baz");
+  press(counted, "2", "c", "w");
+  assert.equal(counted.mode, MODES.INSERT);
+  assert.equal(counted.text, " baz");
+  assert.deepEqual([counted.line, counted.col], [0, 0]);
+  press(counted, "X");
+  assert.equal(counted.text, "X baz");
+
+  const empty = new Editor("");
+  press(empty, "c", "w");
+  assert.equal(empty.mode, MODES.INSERT);
+  assert.equal(empty.text, "");
+  press(empty, "Escape", "u");
+  assert.equal(empty.text, "");
+});
+
+test("deleteWordForward counts multiple word classes for dw and cw", () => {
+  assert.deepEqual(deleteWordForward("foo.bar baz", 0, { count: 2 }), {
+    text: "bar baz",
+    index: 0,
+  });
+  assert.deepEqual(
+    deleteWordForward("foo.bar baz", 0, { count: 2, change: true }),
+    { text: "bar baz", index: 0 },
+  );
+  assert.deepEqual(
+    deleteWordForward("foo bar baz", 0, { count: 2, change: true }),
+    { text: " baz", index: 0 },
+  );
+});
+
+test("zz requests cursor centering without changing text or mode", () => {
+  const editor = new Editor("one\ntwo\nthree");
+  press(editor, "j");
+  assert.equal(press(editor, "z"), null);
+  assert.equal(editor.mode, MODES.NORMAL);
+  assert.equal(press(editor, "z"), ACTIONS.CENTER_LINE);
+  assert.equal(editor.mode, MODES.NORMAL);
+  assert.equal(editor.text, "one\ntwo\nthree");
+  assert.deepEqual([editor.line, editor.col], [1, 0]);
+
+  const cancelled = new Editor("one\ntwo");
+  press(cancelled, "z", "j");
+  assert.deepEqual([cancelled.line, cancelled.col], [1, 0]);
+  assert.equal(cancelled.mode, MODES.NORMAL);
+
+  const counted = new Editor("abc");
+  assert.equal(press(counted, "2", "z", "z"), ACTIONS.CENTER_LINE);
+  assert.equal(counted.lastCount, 2);
+});
+
+test("computeScrollTopForCenter centers the cursor rect and clamps to scroll bounds", () => {
+  const container = { top: 40, bottom: 440 };
+  assert.equal(
+    computeScrollTopForCenter(200, container, { top: 100, bottom: 122 }),
+    71,
+  );
+  assert.equal(
+    computeScrollTopForCenter(72, container, { top: 229, bottom: 251 }),
+    72,
+  );
+  assert.equal(
+    computeScrollTopForCenter(10, container, { top: 0, bottom: 22 }),
+    0,
+  );
+  assert.equal(
+    computeScrollTopForCenter(2000, container, { top: 430, bottom: 452 }, 250),
+    250,
+  );
+  assert.equal(computeScrollTopForCenter(123, container, null), 123);
+  assert.equal(computeScrollTopForCenter(123, null, { top: 0, bottom: 20 }), 123);
+});
+
+test("computeScrollTailHeight reserves viewport height minus one line for scrolling past end", () => {
+  assert.equal(computeScrollTailHeight(440, 22), 418);
+  assert.equal(computeScrollTailHeight(22, 22), 0);
+  assert.equal(computeScrollTailHeight(10, 22), 0);
+  assert.equal(computeScrollTailHeight(0, 22), 0);
+  assert.equal(computeScrollTailHeight(440, 0), 0);
+  assert.equal(computeScrollTailHeight(NaN, 22), 0);
 });
