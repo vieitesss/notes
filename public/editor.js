@@ -200,6 +200,8 @@ export class Editor {
     this._mode = this._insertOnly ? MODES.INSERT : MODES.NORMAL;
     this._undoStack = [];
     this._pending = "";
+    this._count = "";
+    this._lastCount = 1;
     this._searchQuery = "";
     this._lastSearch = "";
     this._searchOrigin = null;
@@ -225,6 +227,7 @@ export class Editor {
     this._insertOnly = Boolean(enabled);
     if (this._insertOnly && this._mode !== MODES.INSERT) {
       this._pending = "";
+      this._count = "";
       this._searchQuery = "";
       this._searchOrigin = null;
       this._insertDirty = false;
@@ -234,6 +237,7 @@ export class Editor {
 
   setCursor(line, col) {
     this._pending = "";
+    this._count = "";
     this._setCursor(line, col);
     this._wantedCol = this._col;
   }
@@ -266,6 +270,10 @@ export class Editor {
     return this._lastSearch;
   }
 
+  get lastCount() {
+    return this._lastCount;
+  }
+
   setContent(text) {
     this._lines = normalizeLines(text);
     this._line = 0;
@@ -274,6 +282,8 @@ export class Editor {
     this._mode = this._insertOnly ? MODES.INSERT : MODES.NORMAL;
     this._undoStack = [];
     this._pending = "";
+    this._count = "";
+    this._lastCount = 1;
     this._searchQuery = "";
     this._lastSearch = "";
     this._searchOrigin = null;
@@ -284,7 +294,13 @@ export class Editor {
     let key = rawKey;
     if (key === "Esc") key = "Escape";
     if (key === "Space") key = " ";
-    if (key === "Ctrl+s") return ACTIONS.SAVE;
+    if (key === "Ctrl+s") {
+      if (this._mode === MODES.NORMAL) {
+        this._pending = "";
+        this._count = "";
+      }
+      return ACTIONS.SAVE;
+    }
 
     // Vertical moves and `$` keep their own wanted column; other keys reset it.
     this._keepWantedCol = false;
@@ -300,60 +316,88 @@ export class Editor {
   }
 
   _handleNormal(key) {
+    if (key === "Escape") {
+      this._pending = "";
+      this._count = "";
+      return null;
+    }
+
+    if (
+      this._pending === "" &&
+      ((key >= "1" && key <= "9") || (key === "0" && this._count !== ""))
+    ) {
+      this._count += key;
+      return null;
+    }
+
     const pending = this._pending;
     this._pending = "";
 
     if (pending === "g" && key === "g") {
-      this._setCursor(0, 0);
+      const count = this._consumeCount();
+      this._lastCount = count;
+      this._gotoLine(count);
       return null;
     }
     if (pending === "d" && key === "d") {
-      this._deleteLine();
+      const count = this._consumeCount();
+      this._lastCount = count;
+      this._deleteLine(count);
       return null;
     }
+    if (pending === "g" || pending === "d") {
+      this._count = "";
+    }
+
+    if (key === "g" || key === "d") {
+      this._pending = key;
+      return null;
+    }
+
+    const hasCount = this._count !== "";
+    const count = this._consumeCount();
+    this._lastCount = count;
 
     switch (key) {
       case "h":
       case "ArrowLeft":
-        this._moveHorizontal(-1);
+        this._moveHorizontal(-1, count);
         return null;
       case "l":
       case "ArrowRight":
-        this._moveHorizontal(1);
+        this._moveHorizontal(1, count);
         return null;
       case "j":
       case "ArrowDown":
-        this._moveVertical(1);
+        this._moveVertical(1, count);
         return null;
       case "k":
       case "ArrowUp":
-        this._moveVertical(-1);
+        this._moveVertical(-1, count);
         return null;
       case "w":
-        this._moveWordForward();
+        this._moveWordForward(count);
         return null;
       case "b":
-        this._moveWordBackward();
+        this._moveWordBackward(count);
         return null;
       case "e":
-        this._moveWordEnd();
+        this._moveWordEnd(count);
         return null;
       case "0":
         this._col = 0;
         return null;
       case "$":
+        if (count > 1) this._moveVertical(count - 1);
         this._col = this._maxNormalCol(this._line);
         this._wantedCol = Infinity;
         this._keepWantedCol = true;
         return null;
       case "gg":
-        this._setCursor(0, 0);
+        this._gotoLine(count);
         return null;
       case "G":
-        this._setCursor(this._lines.length - 1, 0);
-        return null;
-      case "g":
-        this._pending = "g";
+        this._setCursor(hasCount ? count - 1 : this._lines.length - 1, 0);
         return null;
       case "i":
         this._enterInsert(this._line, this._col);
@@ -380,31 +424,28 @@ export class Editor {
         this._clearCurrentLine();
         return null;
       case "x":
-        this._deleteChar();
-        return null;
-      case "d":
-        this._pending = "d";
+        this._deleteChar(count);
         return null;
       case "dd":
-        this._deleteLine();
+        this._deleteLine(count);
         return null;
       case "u":
-        this._undo();
+        this._undo(count);
         return null;
       case "Ctrl+d":
-        this._moveHalfPage(1);
+        this._moveHalfPage(1, count);
         return null;
       case "Ctrl+u":
-        this._moveHalfPage(-1);
+        this._moveHalfPage(-1, count);
         return null;
       case "/":
         this._enterSearch();
         return null;
       case "n":
-        this._searchJump(1);
+        this._searchJump(1, count);
         return null;
       case "N":
-        this._searchJump(-1);
+        this._searchJump(-1, count);
         return null;
       case " ":
       case "Ctrl+p":
@@ -511,19 +552,20 @@ export class Editor {
     this._col = Math.min(Math.max(0, col), this._maxColForCurrentMode(this._line));
   }
 
-  _moveHorizontal(delta) {
+  _moveHorizontal(delta, count = 1) {
     const max = this._maxColForCurrentMode(this._line);
-    this._col = Math.min(Math.max(0, this._col + delta), max);
+    this._col = Math.min(Math.max(0, this._col + delta * count), max);
   }
 
-  _moveVertical(delta) {
-    this._line = Math.min(Math.max(0, this._line + delta), this._lines.length - 1);
+  _moveVertical(delta, count = 1) {
+    const target = this._line + delta * count;
+    this._line = Math.min(Math.max(0, target), this._lines.length - 1);
     this._col = Math.min(this._wantedCol, this._maxColForCurrentMode(this._line));
     this._keepWantedCol = true;
   }
 
-  _moveHalfPage(direction) {
-    this._moveVertical(direction * this._halfPageLines);
+  _moveHalfPage(direction, count = 1) {
+    this._moveVertical(direction * this._halfPageLines, count);
   }
 
   _toOffset(line, col) {
@@ -548,45 +590,60 @@ export class Editor {
     this._setCursor(line, Math.min(col, this._maxNormalCol(line)));
   }
 
-  _moveWordForward() {
+  _moveWordForward(count = 1) {
     const flat = this.text;
     if (!flat) return;
-    let index = this._toOffset(this._line, this._col);
-    if (index < flat.length && !isSpace(flat[index])) {
-      while (index < flat.length && !isSpace(flat[index])) index += 1;
+    for (let step = 0; step < count; step++) {
+      const beforeLine = this._line;
+      const beforeCol = this._col;
+      let index = this._toOffset(this._line, this._col);
+      if (index < flat.length && !isSpace(flat[index])) {
+        while (index < flat.length && !isSpace(flat[index])) index += 1;
+      }
+      while (index < flat.length && isSpace(flat[index])) index += 1;
+      if (index >= flat.length) index = flat.length - 1;
+      this._setNormalOffset(index);
+      if (this._line === beforeLine && this._col === beforeCol) break;
     }
-    while (index < flat.length && isSpace(flat[index])) index += 1;
-    if (index >= flat.length) index = flat.length - 1;
-    this._setNormalOffset(index);
   }
 
-  _moveWordBackward() {
+  _moveWordBackward(count = 1) {
     const flat = this.text;
     if (!flat) return;
-    let index = this._toOffset(this._line, this._col);
-    if (index <= 0) return;
-    index -= 1;
-    while (index > 0 && isSpace(flat[index])) index -= 1;
-    while (index > 0 && !isSpace(flat[index - 1])) index -= 1;
-    this._setNormalOffset(index);
+    for (let step = 0; step < count; step++) {
+      const beforeLine = this._line;
+      const beforeCol = this._col;
+      let index = this._toOffset(this._line, this._col);
+      if (index <= 0) break;
+      index -= 1;
+      while (index > 0 && isSpace(flat[index])) index -= 1;
+      while (index > 0 && !isSpace(flat[index - 1])) index -= 1;
+      this._setNormalOffset(index);
+      if (this._line === beforeLine && this._col === beforeCol) break;
+    }
   }
 
-  _moveWordEnd() {
+  _moveWordEnd(count = 1) {
     const flat = this.text;
     if (!flat) return;
-    let index = this._toOffset(this._line, this._col);
-    if (index >= flat.length - 1) {
-      this._setNormalOffset(flat.length - 1);
-      return;
+    for (let step = 0; step < count; step++) {
+      const beforeLine = this._line;
+      const beforeCol = this._col;
+      let index = this._toOffset(this._line, this._col);
+      if (index >= flat.length - 1) {
+        this._setNormalOffset(flat.length - 1);
+        break;
+      }
+      index += 1;
+      while (index < flat.length && isSpace(flat[index])) index += 1;
+      if (index >= flat.length) {
+        this._setNormalOffset(flat.length - 1);
+      } else {
+        while (index + 1 < flat.length && !isSpace(flat[index + 1])) index += 1;
+        this._setNormalOffset(index);
+      }
+      if (this._line === beforeLine && this._col === beforeCol) break;
     }
-    index += 1;
-    while (index < flat.length && isSpace(flat[index])) index += 1;
-    if (index >= flat.length) {
-      this._setNormalOffset(flat.length - 1);
-      return;
-    }
-    while (index + 1 < flat.length && !isSpace(flat[index + 1])) index += 1;
-    this._setNormalOffset(index);
   }
 
   _snapshot() {
@@ -600,6 +657,7 @@ export class Editor {
   _enterInsertMode() {
     this._mode = MODES.INSERT;
     this._pending = "";
+    this._count = "";
     this._insertDirty = false;
   }
 
@@ -696,43 +754,49 @@ export class Editor {
     this._insertDirty = true;
   }
 
-  _deleteChar() {
+  _deleteChar(count = 1) {
     const lineText = this._lines[this._line];
-    if (!lineText) return;
+    if (!lineText || this._col >= lineText.length) return;
     this._snapshot();
-    this._lines[this._line] =
-      lineText.slice(0, this._col) + lineText.slice(this._col + 1);
+    const end = Math.min(lineText.length, this._col + count);
+    this._lines[this._line] = lineText.slice(0, this._col) + lineText.slice(end);
     this._col = Math.min(this._col, this._maxNormalCol(this._line));
   }
 
-  _deleteLine() {
+  _deleteLine(count = 1) {
+    const removeCount = Math.min(count, this._lines.length);
+    if (removeCount <= 0) return;
     this._snapshot();
-    if (this._lines.length === 1) {
-      this._lines[0] = "";
+    if (removeCount >= this._lines.length) {
+      this._lines = [""];
       this._line = 0;
       this._col = 0;
       return;
     }
-    this._lines.splice(this._line, 1);
+    this._lines.splice(this._line, removeCount);
     this._line = Math.min(this._line, this._lines.length - 1);
     this._col = Math.min(this._col, this._maxNormalCol(this._line));
   }
 
-  _undo() {
-    const state = this._undoStack.pop();
-    if (!state) return;
-    this._lines = state.lines.slice();
-    this._line = Math.min(state.line, this._lines.length - 1);
-    this._col = Math.min(state.col, this._maxNormalCol(this._line));
-    this._mode = this._insertOnly ? MODES.INSERT : MODES.NORMAL;
-    this._pending = "";
-    this._insertDirty = false;
+  _undo(count = 1) {
+    for (let step = 0; step < count; step++) {
+      const state = this._undoStack.pop();
+      if (!state) break;
+      this._lines = state.lines.slice();
+      this._line = Math.min(state.line, this._lines.length - 1);
+      this._col = Math.min(state.col, this._maxNormalCol(this._line));
+      this._mode = this._insertOnly ? MODES.INSERT : MODES.NORMAL;
+      this._pending = "";
+      this._count = "";
+      this._insertDirty = false;
+    }
   }
 
   _enterSearch() {
     this._searchOrigin = { line: this._line, col: this._col };
     this._searchQuery = "";
     this._pending = "";
+    this._count = "";
     this._mode = MODES.SEARCH;
   }
 
@@ -750,32 +814,48 @@ export class Editor {
     return matches;
   }
 
-  _searchJump(direction) {
+  _searchJump(direction, count = 1) {
     if (!this._lastSearch) return;
     const matches = this._searchMatches(this._lastSearch);
     if (matches.length === 0) return;
 
-    if (direction > 0) {
-      const next = matches.find(
-        (match) =>
-          match.line > this._line ||
-          (match.line === this._line && match.col > this._col),
-      );
-      const target = next ?? matches[0];
-      this._setCursor(target.line, target.col);
-      return;
-    }
-
-    let previous = null;
-    for (const match of matches) {
-      if (
-        match.line < this._line ||
-        (match.line === this._line && match.col < this._col)
-      ) {
-        previous = match;
+    for (let step = 0; step < count; step++) {
+      const beforeLine = this._line;
+      const beforeCol = this._col;
+      if (direction > 0) {
+        const next = matches.find(
+          (match) =>
+            match.line > this._line ||
+            (match.line === this._line && match.col > this._col),
+        );
+        const target = next ?? matches[0];
+        this._setCursor(target.line, target.col);
+      } else {
+        let previous = null;
+        for (const match of matches) {
+          if (
+            match.line < this._line ||
+            (match.line === this._line && match.col < this._col)
+          ) {
+            previous = match;
+          }
+        }
+        const target = previous ?? matches[matches.length - 1];
+        this._setCursor(target.line, target.col);
       }
+      if (this._line === beforeLine && this._col === beforeCol) break;
     }
-    const target = previous ?? matches[matches.length - 1];
-    this._setCursor(target.line, target.col);
+  }
+
+  _consumeCount() {
+    if (!this._count) return 1;
+    const value = Number(this._count);
+    this._count = "";
+    if (!Number.isFinite(value) || value < 1) return 1;
+    return Math.min(Math.floor(value), 100000);
+  }
+
+  _gotoLine(count) {
+    this._setCursor(count - 1, 0);
   }
 }

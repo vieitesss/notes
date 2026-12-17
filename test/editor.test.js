@@ -737,3 +737,150 @@ test("computeMobileInputPosition tracks cursor and clamps within the visual view
     { top: 20, left: 10 },
   );
 });
+
+test("count prefix repeats vertical and horizontal motions", () => {
+  const lines = Array.from({ length: 12 }, (_, i) => `line-${i} x`).join("\n");
+  const editor = new Editor(lines);
+
+  press(editor, "3", "j");
+  assert.deepEqual([editor.line, editor.col], [3, 0]);
+  press(editor, "2", "k");
+  assert.deepEqual([editor.line, editor.col], [1, 0]);
+  press(editor, "2", "0", "j");
+  assert.deepEqual([editor.line, editor.col], [11, 0]);
+  press(editor, "9", "9", "k");
+  assert.deepEqual([editor.line, editor.col], [0, 0]);
+
+  press(editor, "4", "l");
+  assert.deepEqual([editor.line, editor.col], [0, 4]);
+  press(editor, "9", "9", "l");
+  assert.equal(editor.col, "line-0 x".length - 1);
+  press(editor, "3", "h");
+  assert.equal(editor.col, "line-0 x".length - 4);
+  press(editor, "0");
+  assert.equal(editor.col, 0);
+});
+
+test("count buffer resets after a command or Escape", () => {
+  const lines = Array.from({ length: 10 }, (_, i) => `line-${i}`).join("\n");
+  const editor = new Editor(lines);
+
+  press(editor, "3", "j");
+  assert.equal(editor.line, 3);
+  press(editor, "j");
+  assert.equal(editor.line, 4);
+
+  press(editor, "3", "Escape", "j");
+  assert.equal(editor.line, 5);
+});
+
+test("count prefix repeats word motions", () => {
+  const editor = new Editor("one two three four five six");
+
+  press(editor, "2", "w");
+  assert.equal(editor.col, 8);
+  press(editor, "2", "w");
+  assert.equal(editor.col, 19);
+  press(editor, "2", "b");
+  assert.equal(editor.col, 8);
+  press(editor, "2", "e");
+  assert.equal(editor.col, 17);
+  press(editor, "9", "9", "w");
+  assert.equal(editor.col, 26);
+});
+
+test("count prefix targets lines with gg, G and $", () => {
+  const editor = new Editor("aa\nbbb\ncccc\nddddd");
+
+  press(editor, "2", "g", "g");
+  assert.deepEqual([editor.line, editor.col], [1, 0]);
+  press(editor, "3", "G");
+  assert.deepEqual([editor.line, editor.col], [2, 0]);
+  press(editor, "9", "9", "G");
+  assert.deepEqual([editor.line, editor.col], [3, 0]);
+
+  press(editor, "g", "g");
+  press(editor, "2", "$");
+  assert.deepEqual([editor.line, editor.col], [1, 2]);
+  press(editor, "1", "0", "$");
+  assert.deepEqual([editor.line, editor.col], [3, 4]);
+});
+
+test("count prefix repeats half page motions", () => {
+  const lines = Array.from({ length: 30 }, (_, i) => `line ${i}`).join("\n");
+  const editor = new Editor(lines);
+  editor.setHalfPageLines(4);
+
+  press(editor, "2", "Ctrl+d");
+  assert.equal(editor.line, 8);
+  assert.equal(editor.lastCount, 2);
+  press(editor, "3", "Ctrl+u");
+  assert.equal(editor.line, 0);
+});
+
+test("count prefix repeats search jumps", () => {
+  const editor = new Editor("foo bar foo\nfoo");
+  press(editor, "/", "f", "o", "o", "Enter");
+  assert.deepEqual([editor.line, editor.col], [0, 8]);
+
+  press(editor, "2", "n");
+  assert.deepEqual([editor.line, editor.col], [0, 0]);
+  press(editor, "2", "N");
+  assert.deepEqual([editor.line, editor.col], [0, 8]);
+});
+
+test("count prefix repeats x with a single undo snapshot", () => {
+  const editor = new Editor("abcdef");
+  press(editor, "3", "x");
+  assert.equal(editor.text, "def");
+  assert.deepEqual([editor.line, editor.col], [0, 0]);
+  press(editor, "u");
+  assert.equal(editor.text, "abcdef");
+
+  press(editor, "2", "x");
+  assert.equal(editor.text, "cdef");
+  press(editor, "9", "9", "x");
+  assert.equal(editor.text, "");
+  press(editor, "u");
+  assert.equal(editor.text, "cdef");
+  press(editor, "u");
+  assert.equal(editor.text, "abcdef");
+});
+
+test("count prefix deletes multiple lines with dd", () => {
+  const editor = new Editor("a\nb\nc\nd");
+  press(editor, "j");
+  press(editor, "2", "d", "d");
+  assert.equal(editor.text, "a\nd");
+  assert.deepEqual([editor.line, editor.col], [1, 0]);
+  press(editor, "u");
+  assert.equal(editor.text, "a\nb\nc\nd");
+  assert.deepEqual([editor.line, editor.col], [1, 0]);
+
+  const solo = new Editor("only\nsecond");
+  press(solo, "9", "9", "d", "d");
+  assert.equal(solo.text, "");
+  assert.deepEqual([solo.line, solo.col], [0, 0]);
+  press(solo, "u");
+  assert.equal(solo.text, "only\nsecond");
+});
+
+test("count prefix repeats undo", () => {
+  const editor = new Editor("abc");
+  press(editor, "x", "x", "x");
+  assert.equal(editor.text, "");
+  press(editor, "2", "u");
+  assert.equal(editor.text, "bc");
+  press(editor, "u");
+  assert.equal(editor.text, "abc");
+});
+
+test("counts are plain text in insert and search modes", () => {
+  const editor = new Editor("x");
+  press(editor, "i", "3", "2", "Escape");
+  assert.equal(editor.text, "32x");
+
+  press(editor, "/", "3", "Enter");
+  assert.equal(editor.lastSearch, "3");
+  assert.equal(editor.mode, MODES.NORMAL);
+});

@@ -17,6 +17,7 @@ import {
 
 const SHORTCUTS = [
   { keys: "h j k l / arrows", description: "move left, down, up, right" },
+  { keys: "count + command", description: "repeat a motion or edit (10j, 3dd, 2Ctrl+d)" },
   { keys: "w b e", description: "next word, previous word, end of word" },
   { keys: "0 $", description: "start of line, end of line" },
   { keys: "gg G", description: "first line, last line" },
@@ -256,10 +257,11 @@ function viewportHalfPageLines() {
   return halfPageLinesForViewport(availableHeight, viewportLineHeight());
 }
 
-function scrollHalfPage(direction) {
+function scrollHalfPage(direction, count = 1) {
   const lineHeight = viewportLineHeight();
   const maxScrollTop = Math.max(0, bufferEl.scrollHeight - bufferEl.clientHeight);
-  const next = bufferEl.scrollTop + direction * editor.halfPageLines * lineHeight;
+  const next =
+    bufferEl.scrollTop + direction * count * editor.halfPageLines * lineHeight;
   bufferEl.scrollTop = Math.min(Math.max(0, next), maxScrollTop);
   scrollCursorIntoView();
 }
@@ -480,7 +482,7 @@ function handleEditorKey(key) {
   render();
 
   if (halfPage && previousMode === MODES.NORMAL) {
-    scrollHalfPage(key === "Ctrl+d" ? 1 : -1);
+    scrollHalfPage(key === "Ctrl+d" ? 1 : -1, editor.lastCount);
   }
 
   if (previousMode === MODES.INSERT && editor.mode === MODES.NORMAL) {
