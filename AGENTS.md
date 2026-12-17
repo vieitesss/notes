@@ -1,0 +1,1 @@
+- read the /tdd, /coding and /principle skills when you are going to write code
