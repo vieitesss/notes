@@ -18,7 +18,7 @@ curl -sS "$NOTES_URL/api/v1/notes" \
 
 Send `Authorization: Bearer $NOTES_API_TOKEN` on every `/api/v1` request.
 
-The operator (Dani) sets `NOTES_API_TOKEN` in the server process or container environment and gives agents the same value in their environment. Generate a token with `openssl rand -hex 32`. Changing the token requires a server restart.
+The operator sets `NOTES_API_TOKEN` in the server process or container environment and gives agents the same value in their environment. Generate a token with `openssl rand -hex 32`. Changing the token requires a server restart.
 
 If `NOTES_API_TOKEN` is missing from your environment, ask the operator for it. Keep the token secret. Never invent a token, print it in output, or write it into a note.
 
