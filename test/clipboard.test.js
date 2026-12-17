@@ -108,7 +108,7 @@ function createFakeDocument({
       return execResult;
     },
   };
-  return { documentRef, state, previousFocus };
+  return { documentRef, state, previousFocus, listeners };
 }
 
 function createFakeClipboard({ write } = {}) {
@@ -331,4 +331,44 @@ test("copyToClipboard fails when execCommand cannot write text/plain", async () 
   });
 
   assert.deepEqual(result, { ok: false });
+});
+
+test("copyToClipboard fails and removes the copy listener when appending the textarea throws", async () => {
+  const { documentRef, listeners } = createFakeDocument();
+  documentRef.body.appendChild = () => {
+    throw new Error("append failed");
+  };
+
+  const result = await copyToClipboard({
+    text: "hello",
+    navigatorRef: {},
+    documentRef,
+    ClipboardItemCtor: FakeClipboardItem,
+    BlobCtor: FakeBlob,
+  });
+
+  assert.deepEqual(result, { ok: false });
+  assert.equal(listeners.has("copy"), false);
+});
+
+test("copyToClipboard keeps its copy result when restoring focus fails", async () => {
+  const { documentRef, state, previousFocus } = createFakeDocument();
+  previousFocus.focus = () => {
+    throw new Error("focus failed");
+  };
+
+  const result = await copyToClipboard({
+    text: "hello",
+    html: "<p>hello</p>",
+    navigatorRef: {},
+    documentRef,
+    ClipboardItemCtor: FakeClipboardItem,
+    BlobCtor: FakeBlob,
+  });
+
+  assert.deepEqual(result, { ok: true, copied: "rich" });
+  assert.deepEqual(state.lastData, {
+    "text/plain": "hello",
+    "text/html": "<p>hello</p>",
+  });
 });
