@@ -1,6 +1,6 @@
 import http from "node:http";
 import path from "node:path";
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { createStore } from "./store.js";
@@ -255,9 +255,17 @@ function sendText(res, status, text) {
   res.end(text);
 }
 
+function resolveEntryPath(filePath) {
+  try {
+    return realpathSync(filePath);
+  } catch {
+    return path.resolve(filePath);
+  }
+}
+
 const isMain =
   process.argv[1] !== undefined &&
-  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+  resolveEntryPath(process.argv[1]) === resolveEntryPath(fileURLToPath(import.meta.url));
 
 if (isMain) {
   const port = Number(process.env.PORT || 3000);
