@@ -3,7 +3,10 @@ import {
   Editor,
   MODES,
   filterItems,
+  focusMobileInput,
   isMobileEnvironment,
+  keyFromBeforeInput,
+  keysFromInputText,
   nodeOffsetToColumn,
   relativeLineNumbers,
   truncateMiddle,
@@ -39,6 +42,7 @@ const HANDLED_NAMED_KEYS = new Set([
 
 const titleEl = document.getElementById("note-title");
 const bufferEl = document.getElementById("buffer");
+const mobileInputEl = document.getElementById("mobile-input");
 const modeIndicatorEl = document.getElementById("mode-indicator");
 const searchIndicatorEl = document.getElementById("search-indicator");
 const saveStatusEl = document.getElementById("save-status");
@@ -197,6 +201,20 @@ function syncMobileMode() {
     innerWidth: window.innerWidth,
   });
   editor.setInsertOnly(mobile);
+  if (!mobile && mobileInputEl && document.activeElement === mobileInputEl) {
+    mobileInputEl.value = "";
+    mobileInputEl.blur();
+  }
+}
+
+function flushMobileInput() {
+  if (!mobileInputEl) return;
+  const text = mobileInputEl.value;
+  if (!text) return;
+  mobileInputEl.value = "";
+  for (const key of keysFromInputText(text)) {
+    handleEditorKey(key);
+  }
 }
 
 function caretPointFromClient(clientX, clientY) {
@@ -220,6 +238,9 @@ function handleBufferClick(event) {
     const lastLine = editor.lines.length - 1;
     editor.setCursor(lastLine, editor.lines[lastLine].length);
     render();
+    if (editor.insertOnly) {
+      focusMobileInput(mobileInputEl, document.activeElement);
+    }
     return;
   }
 
@@ -238,6 +259,9 @@ function handleBufferClick(event) {
 
   editor.setCursor(lineIndex, col);
   render();
+  if (editor.insertOnly) {
+    focusMobileInput(mobileInputEl, document.activeElement);
+  }
 }
 
 function renderBufferRow(gutterText, lineEl, isCurrent, lineIndex = null) {
@@ -597,11 +621,36 @@ document.addEventListener("keydown", (event) => {
     return;
   }
 
+  if (event.isComposing || event.key === "Process" || event.keyCode === 229) {
+    return;
+  }
+
   const key = keyFromEvent(event);
   if (key === null || !isEditorKey(key)) return;
   event.preventDefault();
   handleEditorKey(key);
 });
+
+if (mobileInputEl) {
+  mobileInputEl.addEventListener("beforeinput", (event) => {
+    if (modal || !editor.insertOnly) return;
+    const key = keyFromBeforeInput(event);
+    if (!key) return;
+    event.preventDefault();
+    mobileInputEl.value = "";
+    handleEditorKey(key);
+  });
+
+  mobileInputEl.addEventListener("input", (event) => {
+    if (modal || !editor.insertOnly || event.isComposing) return;
+    flushMobileInput();
+  });
+
+  mobileInputEl.addEventListener("compositionend", () => {
+    if (modal || !editor.insertOnly) return;
+    flushMobileInput();
+  });
+}
 
 modalSearchEl.addEventListener("input", () => {
   if (!modal) return;

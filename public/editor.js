@@ -36,6 +36,38 @@ export function isMobileEnvironment({
   return false;
 }
 
+export function focusMobileInput(inputEl, activeElement) {
+  if (!inputEl) return false;
+  if (activeElement === inputEl) {
+    inputEl.blur?.();
+  }
+  try {
+    inputEl.focus({ preventScroll: true });
+  } catch {
+    inputEl.focus();
+  }
+  return true;
+}
+
+export function keyFromBeforeInput(event) {
+  const inputType = event?.inputType;
+  if (inputType === "deleteContentBackward") return "Backspace";
+  if (inputType === "insertLineBreak" || inputType === "insertParagraph") {
+    return "Enter";
+  }
+  return null;
+}
+
+export function keysFromInputText(text) {
+  if (!text) return [];
+  const normalized = String(text).replace(/\r\n?/g, "\n");
+  const keys = [];
+  for (const ch of normalized) {
+    keys.push(ch === "\n" ? "Enter" : ch);
+  }
+  return keys;
+}
+
 export function nodeOffsetToColumn(lineEl, targetNode, targetOffset, lineLength) {
   let col = 0;
 

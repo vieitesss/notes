@@ -10,6 +10,18 @@
     <main class="app">
       <div id="note-title" class="note-title"></div>
       <div id="buffer" class="buffer" aria-label="Note editor"></div>
+      <textarea
+        id="mobile-input"
+        class="mobile-input"
+        rows="1"
+        tabindex="-1"
+        aria-hidden="true"
+        autocomplete="off"
+        autocorrect="off"
+        autocapitalize="off"
+        spellcheck="false"
+        inputmode="text"
+      ></textarea>
       <footer class="statusline">
         <span class="status-left">
           <span id="mode-indicator">--NORMAL--</span>

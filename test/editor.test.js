@@ -6,7 +6,10 @@ import {
   MOBILE_BREAKPOINT,
   MODES,
   filterItems,
+  focusMobileInput,
   isMobileEnvironment,
+  keyFromBeforeInput,
+  keysFromInputText,
   nodeOffsetToColumn,
   relativeLineNumbers,
   truncateMiddle,
@@ -601,4 +604,49 @@ test("nodeOffsetToColumn maps DOM text/element offsets to logical columns", () =
   const emptyCursor = span(["cursor"], [emptyCursorText]);
   const emptyLine = span(["line"], [emptyCursor]);
   assert.equal(nodeOffsetToColumn(emptyLine, emptyCursorText, 1, 0), 0);
+});
+
+test("focusMobileInput focuses with preventScroll and blurs first if already active", () => {
+  assert.equal(focusMobileInput(null, null), false);
+
+  const calls = [];
+  const input = {
+    blur() {
+      calls.push("blur");
+    },
+    focus(opts) {
+      calls.push(["focus", opts]);
+    },
+  };
+
+  assert.equal(focusMobileInput(input, null), true);
+  assert.deepEqual(calls, [["focus", { preventScroll: true }]]);
+
+  calls.length = 0;
+  assert.equal(focusMobileInput(input, input), true);
+  assert.deepEqual(calls, ["blur", ["focus", { preventScroll: true }]]);
+});
+
+test("keyFromBeforeInput maps soft-keyboard delete and newline inputTypes", () => {
+  assert.equal(keyFromBeforeInput({ inputType: "deleteContentBackward" }), "Backspace");
+  assert.equal(keyFromBeforeInput({ inputType: "insertLineBreak" }), "Enter");
+  assert.equal(keyFromBeforeInput({ inputType: "insertParagraph" }), "Enter");
+  assert.equal(keyFromBeforeInput({ inputType: "insertText" }), null);
+  assert.equal(keyFromBeforeInput(null), null);
+});
+
+test("keysFromInputText converts soft-keyboard text and newlines into editor keys", () => {
+  assert.deepEqual(keysFromInputText(""), []);
+  assert.deepEqual(keysFromInputText("hi\nthere\r\n!"), [
+    "h",
+    "i",
+    "Enter",
+    "t",
+    "h",
+    "e",
+    "r",
+    "e",
+    "Enter",
+    "!",
+  ]);
 });
