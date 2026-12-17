@@ -360,6 +360,15 @@ test("search mode / Enter, n and N move between matches and wrap", () => {
   assert.deepEqual([editor.line, editor.col], [0, 8]);
 });
 
+test("Ctrl+w in search mode deletes the previous word", () => {
+  const editor = new Editor("foo bar foo");
+  press(editor, "/", ..."foo bar", "Ctrl+w");
+  assert.equal(editor.mode, MODES.SEARCH);
+  assert.equal(editor.searchQuery, "foo ");
+  press(editor, "Ctrl+w");
+  assert.equal(editor.searchQuery, "");
+});
+
 test("search Escape cancels the query and restores the cursor", () => {
   const editor = new Editor("foo bar foo");
   press(editor, "l", "l", "l", "l");

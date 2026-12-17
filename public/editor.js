@@ -553,6 +553,10 @@ export class Editor {
       this._searchQuery = this._searchQuery.slice(0, -1);
       return null;
     }
+    if (key === "Ctrl+w") {
+      this._searchQuery = deleteWordBackward(this._searchQuery).text;
+      return null;
+    }
     if (typeof key === "string" && key.length === 1) {
       this._searchQuery += key;
     }
