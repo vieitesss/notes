@@ -1,5 +1,5 @@
 // Markdown lexer: marked v18.4.2 (public/vendor/marked.esm.js).
-import { marked } from "./vendor/marked.esm.js";
+import { Marked, marked } from "./vendor/marked.esm.js";
 
 const BOLD = 1;
 const ITALIC = 2;
@@ -20,223 +20,8 @@ const NAMED_ENTITIES = {
   quot: '"',
   apos: "'",
   nbsp: "\u00a0",
-  iexcl: "¡",
-  cent: "¢",
-  pound: "£",
-  curren: "¤",
-  yen: "¥",
-  brvbar: "¦",
-  sect: "§",
-  uml: "\u00a8",
   copy: "©",
-  ordf: "ª",
-  laquo: "«",
-  not: "¬",
-  shy: "\u00ad",
-  reg: "®",
-  macr: "\u00af",
-  deg: "°",
-  plusmn: "±",
-  sup2: "²",
-  sup3: "³",
-  acute: "\u00b4",
-  micro: "µ",
-  para: "¶",
-  middot: "·",
-  cedil: "\u00b8",
-  sup1: "¹",
-  ordm: "º",
-  raquo: "»",
-  frac14: "¼",
-  frac12: "½",
-  frac34: "¾",
-  iquest: "¿",
-  times: "×",
-  divide: "÷",
-  Agrave: "À",
-  Aacute: "Á",
-  Acirc: "Â",
-  Atilde: "Ã",
-  Auml: "Ä",
-  Aring: "Å",
-  AElig: "Æ",
-  Ccedil: "Ç",
-  Egrave: "È",
-  Eacute: "É",
-  Ecirc: "Ê",
-  Euml: "Ë",
-  Igrave: "Ì",
-  Iacute: "Í",
-  Icirc: "Î",
-  Iuml: "Ï",
-  ETH: "Ð",
-  Ntilde: "Ñ",
-  Ograve: "Ò",
-  Oacute: "Ó",
-  Ocirc: "Ô",
-  Otilde: "Õ",
-  Ouml: "Ö",
-  Oslash: "Ø",
-  Ugrave: "Ù",
-  Uacute: "Ú",
-  Ucirc: "Û",
-  Uuml: "Ü",
-  Yacute: "Ý",
-  THORN: "Þ",
-  szlig: "ß",
-  agrave: "à",
-  aacute: "á",
-  acirc: "â",
-  atilde: "ã",
-  auml: "ä",
-  aring: "å",
-  aelig: "æ",
-  ccedil: "ç",
-  egrave: "è",
-  eacute: "é",
-  ecirc: "ê",
-  euml: "ë",
-  igrave: "ì",
-  iacute: "í",
-  icirc: "î",
-  iuml: "ï",
-  eth: "ð",
-  ntilde: "ñ",
-  ograve: "ò",
-  oacute: "ó",
-  ocirc: "ô",
-  otilde: "õ",
-  ouml: "ö",
-  oslash: "ø",
-  ugrave: "ù",
-  uacute: "ú",
-  ucirc: "û",
-  uuml: "ü",
-  yacute: "ý",
-  thorn: "þ",
-  yuml: "ÿ",
-  OElig: "Œ",
-  oelig: "œ",
-  Scaron: "Š",
-  scaron: "š",
-  Yuml: "Ÿ",
-  fnof: "ƒ",
-  circ: "ˆ",
-  tilde: "˜",
-  ensp: "\u2002",
-  emsp: "\u2003",
-  thinsp: "\u2009",
-  zwnj: "\u200c",
-  zwj: "\u200d",
-  lrm: "\u200e",
-  rlm: "\u200f",
-  ndash: "–",
-  mdash: "—",
-  lsquo: "‘",
-  rsquo: "’",
-  sbquo: "‚",
-  ldquo: "“",
-  rdquo: "”",
-  bdquo: "„",
-  dagger: "†",
-  Dagger: "‡",
-  bull: "•",
-  hellip: "…",
-  permil: "‰",
-  prime: "′",
-  Prime: "″",
-  lsaquo: "‹",
-  rsaquo: "›",
-  oline: "‾",
-  frasl: "⁄",
-  euro: "€",
-  trade: "™",
-  larr: "←",
-  uarr: "↑",
-  rarr: "→",
-  darr: "↓",
-  harr: "↔",
-  crarr: "↵",
-  lArr: "⇐",
-  uArr: "⇑",
-  rArr: "⇒",
-  dArr: "⇓",
-  hArr: "⇔",
-  forall: "∀",
-  part: "∂",
-  exist: "∃",
-  empty: "∅",
-  nabla: "∇",
-  isin: "∈",
-  notin: "∉",
-  ni: "∋",
-  prod: "∏",
-  sum: "∑",
-  minus: "−",
-  lowast: "∗",
-  radic: "√",
-  prop: "∝",
-  infin: "∞",
-  ang: "∠",
-  and: "∧",
-  or: "∨",
-  cap: "∩",
-  cup: "∪",
-  int: "∫",
-  there4: "∴",
-  sim: "∼",
-  cong: "≅",
-  asymp: "≈",
-  ne: "≠",
-  equiv: "≡",
-  le: "≤",
-  ge: "≥",
-  sub: "⊂",
-  sup: "⊃",
-  nsub: "⊄",
-  sube: "⊆",
-  supe: "⊇",
-  oplus: "⊕",
-  otimes: "⊗",
-  perp: "⊥",
-  sdot: "⋅",
-  lceil: "⌈",
-  rceil: "⌉",
-  lfloor: "⌊",
-  rfloor: "⌋",
-  lang: "〈",
-  rang: "〉",
-  loz: "◊",
-  spades: "♠",
-  clubs: "♣",
-  hearts: "♥",
-  diams: "♦",
   colon: ":",
-  Tab: "\t",
-  NewLine: "\n",
-  excl: "!",
-  num: "#",
-  dollar: "$",
-  percnt: "%",
-  lpar: "(",
-  rpar: ")",
-  ast: "*",
-  plus: "+",
-  comma: ",",
-  period: ".",
-  sol: "/",
-  semi: ";",
-  quest: "?",
-  commat: "@",
-  lsqb: "[",
-  bsol: "\\",
-  rsqb: "]",
-  Hat: "^",
-  lowbar: "_",
-  grave: "`",
-  lcub: "{",
-  vert: "|",
-  rcub: "}",
 };
 
 function decodeEntities(text) {
@@ -669,8 +454,10 @@ function renderTableText(token, mode) {
   return rows.join("\n");
 }
 
-function renderListItemText(item, mode, depth) {
-  const parts = [];
+function renderListItemText(item, mode, depth, marker) {
+  const indent = "  ".repeat(depth);
+  const contentIndent = indent + "  ";
+  const blocks = [];
   let gap = "\n";
   for (const token of item.tokens ?? []) {
     if (token.type === "space") {
@@ -679,25 +466,59 @@ function renderListItemText(item, mode, depth) {
     }
     if (token.type === "checkbox") continue;
 
-    const rendered =
-      token.type === "list"
-        ? renderListText(token, mode, depth + 1)
-        : renderBlockText(token, mode, depth);
+    const isList = token.type === "list";
+    const rendered = isList
+      ? renderListText(token, mode, depth + 1)
+      : renderBlockText(token, mode, depth);
     if (rendered === "") continue;
-    if (parts.length > 0) parts.push(gap);
-    parts.push(rendered);
+    blocks.push({
+      isList,
+      gap: blocks.length > 0 ? gap : "",
+      lines: rendered.split("\n"),
+    });
     gap = "\n";
   }
-  return parts.join("");
+
+  let out = indent + marker;
+  if (blocks.length === 0) return out;
+
+  const first = blocks[0];
+  const firstLine = first.lines[0] ?? "";
+  if (first.isList) {
+    out +=
+      firstLine.startsWith(contentIndent)
+        ? firstLine.slice(contentIndent.length)
+        : firstLine;
+    for (let index = 1; index < first.lines.length; index += 1) {
+      out += "\n" + first.lines[index];
+    }
+  } else {
+    out += firstLine;
+    for (let index = 1; index < first.lines.length; index += 1) {
+      const line = first.lines[index];
+      out += "\n" + (line === "" ? "" : contentIndent + line);
+    }
+  }
+
+  for (let blockIndex = 1; blockIndex < blocks.length; blockIndex += 1) {
+    const block = blocks[blockIndex];
+    out += block.gap;
+    if (block.isList) {
+      out += block.lines.join("\n");
+    } else {
+      out += block.lines
+        .map((line) => (line === "" ? "" : contentIndent + line))
+        .join("\n");
+    }
+  }
+  return out;
 }
 
 function renderListText(token, mode, depth) {
-  const indent = "  ".repeat(depth);
   let number = Number(token.start);
   if (!Number.isFinite(number)) number = 1;
   const items = [];
   for (const item of token.items ?? []) {
-    const content = renderListItemText(item, mode, depth);
     let marker;
     if (item.task) {
       marker = item.checked ? "☑ " : "☐ ";
@@ -707,8 +528,7 @@ function renderListText(token, mode, depth) {
       marker = mode === "whatsapp" ? "- " : "• ";
     }
     if (token.ordered) number += 1;
-    const lines = content.split("\n");
-    items.push(indent + marker + lines.join("\n"));
+    items.push(renderListItemText(item, mode, depth, marker));
   }
   return items.join(token.loose ? "\n\n" : "\n");
 }
@@ -726,7 +546,7 @@ function renderBlockText(token, mode, depth) {
       if (mode === "unicode") return token.text ?? "";
       const text = token.text ?? "";
       const body = text.endsWith("\n") ? text : text + "\n";
-      return "```" + (token.lang ?? "") + "\n" + body + "```";
+      return "```\n" + body + "```";
     }
     case "blockquote": {
       const inner = renderBlocksText(token.tokens, mode);
@@ -779,205 +599,41 @@ function isSafeUrl(url) {
   return SAFE_URL_SCHEMES.has(match[1].toLowerCase());
 }
 
-function htmlTagFor(bit) {
-  if (bit === BOLD) return "strong";
-  if (bit === ITALIC) return "em";
-  return "del";
-}
-
-function renderHtmlNodes(nodes) {
-  let out = "";
-  const stack = [];
-
-  const closeTo = (length) => {
-    while (stack.length > length) {
-      out += `</${htmlTagFor(stack.pop())}>`;
-    }
-  };
-
-  const transition = (style) => {
-    const kept = stack.filter((bit) => (style & bit) !== 0);
-    const additions = [];
-    for (const bit of [BOLD, ITALIC, STRIKE]) {
-      if ((style & bit) !== 0 && !kept.includes(bit)) additions.push(bit);
-    }
-    const target = kept.concat(additions);
-    let common = 0;
-    while (
-      common < stack.length &&
-      common < target.length &&
-      stack[common] === target[common]
-    ) {
-      common += 1;
-    }
-    closeTo(common);
-    for (let index = common; index < target.length; index += 1) {
-      const bit = target[index];
-      out += `<${htmlTagFor(bit)}>`;
-      stack.push(bit);
-    }
-  };
-
-  const renderNode = (node) => {
-    switch (node.type) {
-      case "text":
-        transition(node.style);
-        out += escapeHtml(node.text);
-        break;
-      case "code":
-        transition(node.style);
-        out += `<code>${escapeHtml(node.text)}</code>`;
-        break;
-      case "raw":
-        transition(node.style);
-        out += escapeHtml(node.text);
-        break;
-      case "br":
-        out += "<br>";
-        break;
-      case "link": {
-        transition(node.style);
-        const saved = stack.length;
-        const safe = isSafeUrl(node.href);
-        if (safe) out += `<a href="${escapeHtml(node.href)}">`;
-        for (const child of node.children) renderNode(child);
-        closeTo(saved);
-        if (safe) out += "</a>";
-        break;
-      }
-      case "image": {
-        transition(node.style);
-        const saved = stack.length;
-        const alt = plainText(node.altNodes);
-        if (isSafeUrl(node.href)) {
-          out += `<img src="${escapeHtml(node.href)}" alt="${escapeHtml(alt)}">`;
-        } else {
-          out += escapeHtml(alt);
-        }
-        closeTo(saved);
-        break;
-      }
-    }
-  };
-
-  for (const node of nodes) renderNode(node);
-  closeTo(0);
-  return out;
-}
-
-function inlineHtml(tokens, baseStyle = 0) {
-  return renderHtmlNodes(buildInline(tokens, baseStyle));
-}
-
-function renderListItemHtml(item) {
-  const parts = [];
-  for (const token of item.tokens ?? []) {
-    if (token.type === "space" || token.type === "checkbox") continue;
-    switch (token.type) {
-      case "text":
-        parts.push(
-          token.tokens
-            ? inlineHtml(token.tokens, 0)
-            : escapeHtml(decodeEntities(token.text ?? "")),
-        );
-        break;
-      case "paragraph":
-        parts.push(`<p>${inlineHtml(childTokens(token), 0)}</p>`);
-        break;
-      case "list":
-        parts.push(renderListHtml(token));
-        break;
-      default:
-        parts.push(renderBlockHtml(token));
-    }
-  }
-  let content = parts.join("");
-  if (item.task) {
-    const box = item.checked ? "☑ " : "☐ ";
-    content = content.startsWith("<p>")
-      ? `<p>${box}${content.slice(3)}`
-      : box + content;
-  }
-  return content;
-}
-
-function renderListHtml(token) {
-  const tag = token.ordered ? "ol" : "ul";
-  let attributes = "";
-  if (token.ordered) {
-    const start = Number(token.start);
-    if (Number.isFinite(start) && start !== 1) {
-      attributes = ` start="${start}"`;
-    }
-  }
-  const items = (token.items ?? [])
-    .map((item) => `<li>${renderListItemHtml(item)}</li>`)
-    .join("");
-  return `<${tag}${attributes}>${items}</${tag}>`;
-}
-
-function renderTableHtml(token) {
-  const renderCells = (cells, tag) =>
-    (cells ?? [])
-      .map((cell) => {
-        const tokens = cell.tokens ?? [
-          { type: "text", text: cell.text ?? "" },
-        ];
-        return `<${tag}>${inlineHtml(tokens, 0)}</${tag}>`;
-      })
-      .join("");
-  const head = `<thead><tr>${renderCells(token.header, "th")}</tr></thead>`;
-  const bodyRows = (token.rows ?? [])
-    .map((row) => `<tr>${renderCells(row, "td")}</tr>`)
-    .join("");
-  const body = bodyRows === "" ? "" : `<tbody>${bodyRows}</tbody>`;
-  return `<table>${head}${body}</table>`;
-}
-
-function renderBlockHtml(token) {
-  switch (token.type) {
-    case "heading": {
-      const depth = Math.min(6, Math.max(1, Number(token.depth) || 1));
-      const size = HEADING_SIZES[depth - 1];
-      return `<h${depth} style="font-size: ${size}px">${inlineHtml(childTokens(token), 0)}</h${depth}>`;
-    }
-    case "paragraph":
-      return `<p>${inlineHtml(childTokens(token), 0)}</p>`;
-    case "text":
-      return token.tokens
-        ? inlineHtml(token.tokens, 0)
-        : escapeHtml(decodeEntities(token.text ?? ""));
-    case "code":
-      return `<pre><code>${escapeHtml(token.text ?? "")}</code></pre>`;
-    case "blockquote": {
-      const inner = renderHtmlBlocks(token.tokens);
-      return `<blockquote>${inner}</blockquote>`;
-    }
-    case "hr":
-      return "<hr>";
-    case "table":
-      return renderTableHtml(token);
-    case "list":
-      return renderListHtml(token);
-    case "html":
-      return `<p>${escapeHtml(token.text ?? token.raw ?? "")}</p>`;
-    case "br":
-      return "<br>";
-    default:
-      if (token.tokens) return `<p>${inlineHtml(token.tokens, 0)}</p>`;
-      return escapeHtml(decodeEntities(token.text ?? ""));
-  }
-}
-
-function renderHtmlBlocks(tokens) {
-  const blocks = [];
-  for (const token of tokens ?? []) {
-    if (token.type === "space") continue;
-    const rendered = renderBlockHtml(token);
-    if (rendered !== "") blocks.push(rendered);
-  }
-  return blocks.join("\n");
-}
+const htmlEngine = new Marked({
+  gfm: true,
+  breaks: true,
+  renderer: {
+    html({ text }) {
+      return escapeHtml(text ?? "");
+    },
+    heading({ tokens, depth }) {
+      const level = Math.min(6, Math.max(1, Number(depth) || 1));
+      const size = HEADING_SIZES[level - 1];
+      return `<h${level} style="font-size: ${size}px">${this.parser.parseInline(tokens ?? [])}</h${level}>\n`;
+    },
+    checkbox({ checked }) {
+      return checked ? "☑ " : "☐ ";
+    },
+    link({ href, title, text, tokens, autolink }) {
+      const label =
+        autolink || !tokens
+          ? escapeHtml(text ?? "")
+          : this.parser.parseInline(tokens);
+      const decodedHref = decodeEntities(href ?? "");
+      if (!isSafeUrl(decodedHref)) return label;
+      const titleAttr = title ? ` title="${escapeHtml(title)}"` : "";
+      return `<a href="${escapeHtml(decodedHref)}"${titleAttr}>${label}</a>`;
+    },
+    image({ href, title, text, tokens }) {
+      const altTokens = tokens ?? [{ type: "text", text: text ?? "" }];
+      const alt = plainText(buildInline(altTokens, 0));
+      const decodedHref = decodeEntities(href ?? "");
+      if (!isSafeUrl(decodedHref)) return escapeHtml(alt);
+      const titleAttr = title ? ` title="${escapeHtml(title)}"` : "";
+      return `<img src="${escapeHtml(decodedHref)}" alt="${escapeHtml(alt)}"${titleAttr}>`;
+    },
+  },
+});
 
 export function toUnicodeText(markdown) {
   if (typeof markdown !== "string" || markdown.trim() === "") return "";
@@ -991,5 +647,6 @@ export function toWhatsAppText(markdown) {
 
 export function toRichHtml(markdown) {
   if (typeof markdown !== "string" || markdown.trim() === "") return "";
-  return renderHtmlBlocks(parse(markdown));
+  const html = htmlEngine.parse(markdown);
+  return html.endsWith("\n") ? html.slice(0, -1) : html;
 }

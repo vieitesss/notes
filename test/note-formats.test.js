@@ -224,7 +224,7 @@ test("whatsapp form renders code with backticks and fenced code blocks", () => {
   assert.equal(toWhatsAppText("**`code`**"), "*`code`*");
   assert.equal(
     toWhatsAppText("```js\nconst x = 1;\n```"),
-    "```js\nconst x = 1;\n```",
+    "```\nconst x = 1;\n```",
   );
   assert.equal(
     toWhatsAppText("```\nline1\nline2\n```"),
@@ -277,7 +277,7 @@ test("rich HTML renders paragraphs with strong, em and del nesting", () => {
   );
   assert.equal(
     toRichHtml("***both***"),
-    "<p><strong><em>both</em></strong></p>",
+    "<p><em><strong>both</strong></em></p>",
   );
   assert.equal(
     toRichHtml("**bold *it* end**"),
@@ -286,6 +286,17 @@ test("rich HTML renders paragraphs with strong, em and del nesting", () => {
   assert.equal(
     toRichHtml("*italic **bold** end*"),
     "<p><em>italic <strong>bold</strong> end</em></p>",
+  );
+});
+
+test("rich HTML keeps style tags closed before breaks", () => {
+  assert.equal(
+    toRichHtml("~~a~~\nb"),
+    "<p><del>a</del><br>b</p>",
+  );
+  assert.equal(
+    toRichHtml("**x**\ny"),
+    "<p><strong>x</strong><br>y</p>",
   );
 });
 
@@ -350,26 +361,29 @@ test("rich HTML renders unsafe link and image schemes as text only", () => {
 });
 
 test("rich HTML renders lists with ul, ol, li, nesting and tasks", () => {
-  assert.equal(toRichHtml("- a\n- b"), "<ul><li>a</li><li>b</li></ul>");
+  assert.equal(
+    toRichHtml("- a\n- b"),
+    "<ul>\n<li>a</li>\n<li>b</li>\n</ul>",
+  );
   assert.equal(
     toRichHtml("- a\n  - b\n    - c"),
-    "<ul><li>a<ul><li>b<ul><li>c</li></ul></li></ul></li></ul>",
+    "<ul>\n<li>a<ul>\n<li>b<ul>\n<li>c</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>",
   );
   assert.equal(
     toRichHtml("1. one\n2. two"),
-    "<ol><li>one</li><li>two</li></ol>",
+    "<ol>\n<li>one</li>\n<li>two</li>\n</ol>",
   );
   assert.equal(
     toRichHtml("3. three\n4. four"),
-    '<ol start="3"><li>three</li><li>four</li></ol>',
+    '<ol start="3">\n<li>three</li>\n<li>four</li>\n</ol>',
   );
   assert.equal(
     toRichHtml("- [x] done\n- [ ] todo"),
-    "<ul><li>☑ done</li><li>☐ todo</li></ul>",
+    "<ul>\n<li>☑ done</li>\n<li>☐ todo</li>\n</ul>",
   );
   assert.equal(
     toRichHtml("- one\n\n- two"),
-    "<ul><li><p>one</p></li><li><p>two</p></li></ul>",
+    "<ul>\n<li><p>one</p>\n</li>\n<li><p>two</p>\n</li>\n</ul>",
   );
 });
 
@@ -380,15 +394,15 @@ test("rich HTML renders inline code, code blocks, quotes, breaks and rules", () 
   );
   assert.equal(
     toRichHtml("```js\nconst x = 1;\n```"),
-    "<pre><code>const x = 1;</code></pre>",
+    '<pre><code class="language-js">const x = 1;\n</code></pre>',
   );
   assert.equal(
     toRichHtml("```\nif (a < b) {}\n```"),
-    "<pre><code>if (a &lt; b) {}</code></pre>",
+    "<pre><code>if (a &lt; b) {}\n</code></pre>",
   );
   assert.equal(
     toRichHtml("> quote\n> next"),
-    "<blockquote><p>quote<br>next</p></blockquote>",
+    "<blockquote>\n<p>quote<br>next</p>\n</blockquote>",
   );
   assert.equal(toRichHtml("one\ntwo"), "<p>one<br>two</p>");
   assert.equal(
@@ -400,7 +414,7 @@ test("rich HTML renders inline code, code blocks, quotes, breaks and rules", () 
 test("rich HTML renders tables with header and body rows", () => {
   assert.equal(
     toRichHtml("| Name | Age |\n| --- | --- |\n| Ana | 30 |"),
-    "<table><thead><tr><th>Name</th><th>Age</th></tr></thead><tbody><tr><td>Ana</td><td>30</td></tr></tbody></table>",
+    "<table>\n<thead>\n<tr>\n<th>Name</th>\n<th>Age</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>Ana</td>\n<td>30</td>\n</tr>\n</tbody></table>",
   );
 });
 
@@ -411,11 +425,11 @@ test("rich HTML escapes raw HTML and decodes entities and backslash escapes", ()
   );
   assert.equal(
     toRichHtml("<script>alert(1)</script>"),
-    "<p>&lt;script&gt;alert(1)&lt;/script&gt;</p>",
+    "&lt;script&gt;alert(1)&lt;/script&gt;",
   );
   assert.equal(
     toRichHtml('<div onclick="x">raw &amp;</div>'),
-    "<p>&lt;div onclick=&quot;x&quot;&gt;raw &amp;amp;&lt;/div&gt;</p>",
+    "&lt;div onclick=&quot;x&quot;&gt;raw &amp;amp;&lt;/div&gt;",
   );
   assert.equal(
     toRichHtml("Escaped &amp; &lt; and \\*star\\*"),
@@ -442,6 +456,36 @@ test("lists indent nested ordered items two spaces per level", () => {
     toUnicodeText("1. one\n   1. sub"),
     "1. one\n  1. sub",
   );
+});
+
+test("text lists indent continuation lines, paragraphs and code under item text", () => {
+  assert.equal(toUnicodeText("- first\n  second"), "• first\n  second");
+  assert.equal(toWhatsAppText("- first\n  second"), "- first\n  second");
+  assert.equal(
+    toUnicodeText("- a\n  - b\n    continued"),
+    "• a\n  • b\n    continued",
+  );
+  assert.equal(
+    toUnicodeText("- first\n\n  second paragraph"),
+    "• first\n\n  second paragraph",
+  );
+  assert.equal(
+    toWhatsAppText("- first\n\n  second paragraph"),
+    "- first\n\n  second paragraph",
+  );
+  assert.equal(
+    toUnicodeText("- first\n\n  ```js\n  code()\n  ```"),
+    "• first\n\n  code()",
+  );
+  assert.equal(
+    toWhatsAppText("- first\n\n  ```js\n  code()\n  ```"),
+    "- first\n\n  ```\n  code()\n  ```",
+  );
+});
+
+test("named entities outside the table stay literal in text forms", () => {
+  assert.equal(toUnicodeText("&doesnotexist; &mdash;"), "&doesnotexist; &mdash;");
+  assert.equal(toWhatsAppText("&doesnotexist;"), "&doesnotexist;");
 });
 
 test("whatsapp form handles headings with both emphasis styles", () => {
