@@ -748,3 +748,230 @@ test("PATCH /api/v1/notes/:name honors an optional revision", async (t) => {
   assert.equal(staleAfter.json.currentRevision, patched.json.revision);
   assert.equal(await readFile(path.join(dataDir, "rev.txt"), "utf8"), "ONE two");
 });
+
+test("GET /api/v1/search matches names and content case-insensitively and literally", async (t) => {
+  const { port, dataDir } = await startServer(t, { apiToken: TOKEN });
+  await v1(port, "/api/v1/notes", {
+    method: "POST",
+    body: { name: "alpha", content: "First line\nsecond ALPHA line\nthird line" },
+  });
+  await v1(port, "/api/v1/notes", {
+    method: "POST",
+    body: { name: "beta", content: "contains alpha twice\nalpha again" },
+  });
+  await v1(port, "/api/v1/notes", {
+    method: "POST",
+    body: { name: "alpha-name", content: "nothing here" },
+  });
+  await v1(port, "/api/v1/notes", {
+    method: "POST",
+    body: { name: "regex", content: "a.b literal\naxb not literal" },
+  });
+
+  await utimes(
+    path.join(dataDir, "alpha.txt"),
+    new Date("2025-03-01T00:00:00Z"),
+    new Date("2025-03-01T00:00:00Z"),
+  );
+  await utimes(
+    path.join(dataDir, "beta.txt"),
+    new Date("2025-02-01T00:00:00Z"),
+    new Date("2025-02-01T00:00:00Z"),
+  );
+  await utimes(
+    path.join(dataDir, "alpha-name.txt"),
+    new Date("2025-01-01T00:00:00Z"),
+    new Date("2025-01-01T00:00:00Z"),
+  );
+
+  const search = await v1(port, "/api/v1/search?q=alpha");
+  assert.equal(search.status, 200);
+  assert.deepEqual(
+    search.json.results.map((result) => result.name),
+    ["alpha", "beta", "alpha-name"],
+  );
+  const byName = Object.fromEntries(search.json.results.map((result) => [result.name, result]));
+  assert.deepEqual(Object.keys(byName.alpha).sort(), ["matches", "name", "updatedAt"]);
+  assert.equal(byName.alpha.updatedAt, "2025-03-01T00:00:00.000Z");
+  assert.deepEqual(byName.alpha.matches, [{ line: 2, text: "second ALPHA line" }]);
+  assert.deepEqual(byName.beta.matches, [
+    { line: 1, text: "contains alpha twice" },
+    { line: 2, text: "alpha again" },
+  ]);
+  assert.deepEqual(byName["alpha-name"].matches, []);
+
+  const upper = await v1(port, "/api/v1/search?q=ALPHA");
+  assert.deepEqual(
+    upper.json.results.map((result) => result.name),
+    ["alpha", "beta", "alpha-name"],
+  );
+
+  const limited = await v1(port, "/api/v1/search?q=alpha&limit=2");
+  assert.equal(limited.status, 200);
+  assert.deepEqual(
+    limited.json.results.map((result) => result.name),
+    ["alpha", "beta"],
+  );
+
+  const literal = await v1(port, "/api/v1/search?q=a.b");
+  assert.equal(literal.status, 200);
+  assert.deepEqual(literal.json.results.map((result) => result.name), ["regex"]);
+  assert.deepEqual(literal.json.results[0].matches, [{ line: 1, text: "a.b literal" }]);
+});
+
+test("GET /api/v1/search caps matches per note and truncates long lines", async (t) => {
+  const { port } = await startServer(t, { apiToken: TOKEN });
+  const manyLines = Array.from({ length: 7 }, (_, i) => `needle on line ${i + 1}`).join("\n");
+  await v1(port, "/api/v1/notes", { method: "POST", body: { name: "many", content: manyLines } });
+  const longLine = `${"x".repeat(250)}needle${"y".repeat(50)}`;
+  await v1(port, "/api/v1/notes", { method: "POST", body: { name: "long", content: longLine } });
+
+  const res = await v1(port, "/api/v1/search?q=needle");
+  assert.equal(res.status, 200);
+  const byName = Object.fromEntries(res.json.results.map((result) => [result.name, result]));
+  assert.equal(byName.many.matches.length, 5);
+  assert.deepEqual(
+    byName.many.matches.map((match) => match.line),
+    [1, 2, 3, 4, 5],
+  );
+  assert.equal(byName.long.matches.length, 1);
+  assert.equal(byName.long.matches[0].line, 1);
+  assert.equal(byName.long.matches[0].text.length, 200);
+  assert.equal(byName.long.matches[0].text, longLine.slice(0, 200));
+});
+
+test("GET /api/v1/search validates q and limit", async (t) => {
+  const { port } = await startServer(t, { apiToken: TOKEN });
+
+  for (const rawPath of [
+    "/api/v1/search",
+    "/api/v1/search?q=",
+    "/api/v1/search?q=%20%20",
+  ]) {
+    const res = await v1(port, rawPath);
+    assertV1Error(res, 400, "invalid_query");
+  }
+
+  for (const badLimit of ["0", "201", "-1", "1.5", "abc", ""]) {
+    const res = await v1(port, `/api/v1/search?q=x&limit=${encodeURIComponent(badLimit)}`);
+    assertV1Error(res, 400, "invalid_limit");
+  }
+});
+
+test("v1 note paths validate names", async (t) => {
+  const { port } = await startServer(t, { apiToken: TOKEN });
+  for (const encoded of ["..%2Fescape", ".hidden", "bad%00name"]) {
+    const read = await v1(port, `/api/v1/notes/${encoded}`);
+    assertV1Error(read, 400, "invalid_name");
+
+    const append = await v1(port, `/api/v1/notes/${encoded}/append`, {
+      method: "POST",
+      body: { text: "x" },
+    });
+    assertV1Error(append, 400, "invalid_name");
+  }
+});
+
+test("v1 writes reject resulting content over 512 KiB UTF-8", async (t) => {
+  const { port, dataDir } = await startServer(t, { apiToken: TOKEN });
+  const limit = 512 * 1024;
+
+  const exact = await v1(port, "/api/v1/notes", {
+    method: "POST",
+    body: { name: "exact", content: "a".repeat(limit) },
+  });
+  assert.equal(exact.status, 201);
+  assert.equal(exact.json.content.length, limit);
+
+  const createTooBig = await v1(port, "/api/v1/notes", {
+    method: "POST",
+    body: { name: "too-big", content: "a".repeat(limit + 1) },
+  });
+  assertV1Error(createTooBig, 413, "note_too_large");
+  await assert.rejects(readFile(path.join(dataDir, "too-big.txt"), "utf8"), { code: "ENOENT" });
+
+  const utf8TooBig = await v1(port, "/api/v1/notes", {
+    method: "POST",
+    body: { name: "utf8-big", content: "é".repeat(limit / 2 + 1) },
+  });
+  assertV1Error(utf8TooBig, 413, "note_too_large");
+  await assert.rejects(readFile(path.join(dataDir, "utf8-big.txt"), "utf8"), { code: "ENOENT" });
+
+  const appendTooBig = await v1(port, "/api/v1/notes/exact/append", {
+    method: "POST",
+    body: { text: "x" },
+  });
+  assertV1Error(appendTooBig, 413, "note_too_large");
+  assert.equal((await readFile(path.join(dataDir, "exact.txt"), "utf8")).length, limit);
+
+  await v1(port, "/api/v1/notes", { method: "POST", body: { name: "small", content: "target" } });
+  const patchTooBig = await v1(port, "/api/v1/notes/small", {
+    method: "PATCH",
+    body: { oldText: "target", newText: "a".repeat(limit + 1) },
+  });
+  assertV1Error(patchTooBig, 413, "note_too_large");
+  assert.equal(await readFile(path.join(dataDir, "small.txt"), "utf8"), "target");
+
+  const current = await v1(port, "/api/v1/notes/small");
+  const putTooBig = await v1(port, "/api/v1/notes/small", {
+    method: "PUT",
+    body: { content: "a".repeat(limit + 1), revision: current.json.revision },
+  });
+  assertV1Error(putTooBig, 413, "note_too_large");
+  assert.equal(await readFile(path.join(dataDir, "small.txt"), "utf8"), "target");
+});
+
+test("agent reads and writes leave .last-opened unchanged", async (t) => {
+  const { port, dataDir } = await startServer(t, { apiToken: TOKEN });
+  const created = await v1(port, "/api/v1/notes", {
+    method: "POST",
+    body: { name: "agent-note", content: "start" },
+  });
+  assert.equal(created.status, 201);
+  await v1(port, "/api/v1/notes");
+  await v1(port, "/api/v1/search?q=start");
+  const read = await v1(port, "/api/v1/notes/agent-note");
+  const appended = await v1(port, "/api/v1/notes/agent-note/append", {
+    method: "POST",
+    body: { text: "more" },
+  });
+  const patched = await v1(port, "/api/v1/notes/agent-note", {
+    method: "PATCH",
+    body: { oldText: "more", newText: "edited", revision: appended.json.revision },
+  });
+  const replaced = await v1(port, "/api/v1/notes/agent-note", {
+    method: "PUT",
+    body: { content: "replaced", revision: patched.json.revision },
+  });
+  assert.equal(replaced.status, 200);
+  assert.equal(read.json.revision, created.json.revision);
+
+  assert.deepEqual((await request(port, "/api/last-opened")).json, { name: null });
+  await assert.rejects(readFile(path.join(dataDir, ".last-opened"), "utf8"), { code: "ENOENT" });
+
+  await uiCreate(port, "human", "human text");
+  assert.equal(await readFile(path.join(dataDir, ".last-opened"), "utf8"), "human");
+
+  const humanRead = await v1(port, "/api/v1/notes/human");
+  const humanAppended = await v1(port, "/api/v1/notes/human/append", {
+    method: "POST",
+    body: { text: "appended" },
+  });
+  assert.equal(humanAppended.status, 200);
+  const humanPatched = await v1(port, "/api/v1/notes/human", {
+    method: "PATCH",
+    body: { oldText: "appended", newText: "edited", revision: humanAppended.json.revision },
+  });
+  assert.equal(humanPatched.status, 200);
+  const humanReplaced = await v1(port, "/api/v1/notes/human", {
+    method: "PUT",
+    body: { content: "replaced by agent", revision: humanPatched.json.revision },
+  });
+  assert.equal(humanReplaced.status, 200);
+  await v1(port, "/api/v1/notes");
+  await v1(port, "/api/v1/search?q=human");
+  assert.equal(humanRead.json.content, "human text");
+
+  assert.equal(await readFile(path.join(dataDir, ".last-opened"), "utf8"), "human");
+  assert.deepEqual((await request(port, "/api/last-opened")).json, { name: "human" });
+});

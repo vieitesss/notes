@@ -197,10 +197,15 @@ async function handleV1(req, res, store, apiToken) {
   }
 
   if (rawPath === "/api/v1/search") {
-    if (req.method === "GET") {
-      throw new ApiError(404, "route_not_found", "Route not found");
+    if (req.method !== "GET") throw methodNotAllowed("GET");
+    const q = url.searchParams.get("q");
+    if (q === null || q.trim() === "") {
+      throw new ApiError(400, "invalid_query", "Query parameter q is required");
     }
-    throw methodNotAllowed("GET");
+    const limit = parseLimit(url.searchParams);
+    const results = await searchNotes(store, q, limit);
+    sendJson(res, 200, { results });
+    return;
   }
 
   if (rawPath.startsWith("/api/v1/notes/")) {
@@ -262,6 +267,38 @@ function decodeNameV1(rawName) {
   } catch {
     throw new ApiError(400, "invalid_name", "Invalid note name encoding");
   }
+}
+
+async function searchNotes(store, query, limit) {
+  const needle = query.toLowerCase();
+  const listed = await store.listNotes();
+  const results = [];
+  for (const { name, updatedAt } of listed) {
+    if (results.length >= limit) break;
+    const note = await store.readNote(name);
+    if (!note) continue;
+    const nameHit = name.toLowerCase().includes(needle);
+    const matches = findMatches(note.content, needle);
+    if (nameHit || matches.length > 0) {
+      results.push({ name, updatedAt, matches });
+    }
+  }
+  return results;
+}
+
+function findMatches(content, needle) {
+  const matches = [];
+  if (content.length === 0) return matches;
+  const lines = content.split("\n");
+  for (let i = 0; i < lines.length && matches.length < MAX_MATCHES_PER_NOTE; i++) {
+    const line = lines[i];
+    if (line.toLowerCase().includes(needle)) {
+      const text =
+        line.length > MAX_MATCH_TEXT_LENGTH ? line.slice(0, MAX_MATCH_TEXT_LENGTH) : line;
+      matches.push({ line: i + 1, text });
+    }
+  }
+  return matches;
 }
 
 function parseLimit(params) {
