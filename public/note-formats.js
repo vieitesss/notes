@@ -283,7 +283,6 @@ function applyStrike(text) {
 }
 
 function mapMathAlphabet(text, style) {
-  const decomposed = text.normalize("NFD");
   const bold = (style & BOLD) !== 0;
   const italic = (style & ITALIC) !== 0;
   let upperBase = BOLD_UPPER;
@@ -297,12 +296,24 @@ function mapMathAlphabet(text, style) {
   }
 
   let out = "";
-  for (const ch of decomposed) {
-    const cp = ch.codePointAt(0);
+  for (const ch of text) {
+    let cp = ch.codePointAt(0);
+    let combining = "";
+    if (cp > 0x7f) {
+      const decomposed = ch.normalize("NFD");
+      const base = decomposed.codePointAt(0);
+      if (
+        (base >= 0x41 && base <= 0x5a) ||
+        (base >= 0x61 && base <= 0x7a)
+      ) {
+        cp = base;
+        combining = decomposed.slice(String.fromCodePoint(base).length);
+      }
+    }
     if (cp >= 0x41 && cp <= 0x5a) {
-      out += String.fromCodePoint(upperBase + (cp - 0x41));
+      out += String.fromCodePoint(upperBase + (cp - 0x41)) + combining;
     } else if (cp >= 0x61 && cp <= 0x7a) {
-      out += String.fromCodePoint(lowerBase + (cp - 0x61));
+      out += String.fromCodePoint(lowerBase + (cp - 0x61)) + combining;
     } else if (cp >= 0x30 && cp <= 0x39 && bold) {
       out += String.fromCodePoint(BOLD_DIGIT + (cp - 0x30));
     } else {
