@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
-import { mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { createServer } from "../src/server.js";
@@ -11,7 +11,7 @@ async function startServer(t, options = {}) {
   t.after(() => rm(root, { recursive: true, force: true }));
   const dataDir = options.dataDir ?? path.join(root, "data");
   const publicDir = options.publicDir ?? path.join(root, "public");
-  const server = createServer({ dataDir, publicDir });
+  const server = createServer(options.defaultPublic ? { dataDir } : { dataDir, publicDir });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   t.after(() => new Promise((resolve) => server.close(resolve)));
   return { port: server.address().port, dataDir, publicDir, root };
@@ -75,6 +75,13 @@ test("POST /api/notes creates a note and GET /api/notes/:name reads it", async (
     content: "milk",
     updatedAt: created.json.updatedAt,
   });
+
+  const blank = await request(port, "/api/notes", {
+    method: "POST",
+    body: { name: "blank" },
+  });
+  assert.equal(blank.status, 201);
+  assert.equal(blank.json.content, "");
 });
 
 test("PUT /api/notes/:name updates a note's content", async (t) => {
@@ -154,6 +161,12 @@ test("API returns 404, 409, and 400 for missing, duplicate, and malformed reques
     body: { name: "badcontent", content: 42 },
   });
   assert.equal(badContent.status, 400);
+
+  const nullContent = await request(port, "/api/notes", {
+    method: "POST",
+    body: { name: "nullcontent", content: null },
+  });
+  assert.equal(nullContent.status, 400);
 
   const malformed = await request(port, "/api/notes", { method: "POST", body: "{" });
   assert.equal(malformed.status, 400);
@@ -255,6 +268,73 @@ test("path traversal is rejected for note names", async (t) => {
   assert.equal(rename.status, 400);
   await assert.rejects(readFile(path.join(root, "escape.txt"), "utf8"), { code: "ENOENT" });
   assert.equal((await request(port, "/api/notes/real")).status, 200);
+});
+
+test("static files are served from publicDir with proper content types", async (t) => {
+  const { port, publicDir } = await startServer(t);
+  await mkdir(publicDir, { recursive: true });
+  await writeFile(path.join(publicDir, "index.html"), "<h1>home</h1>");
+  await writeFile(path.join(publicDir, "app.js"), "console.log(1);");
+  await writeFile(path.join(publicDir, "styles.css"), "body{color:red}");
+  await writeFile(path.join(publicDir, "readme.txt"), "plain text");
+
+  const root = await request(port, "/");
+  assert.equal(root.status, 200);
+  assert.equal(root.headers["content-type"], "text/html; charset=utf-8");
+  assert.equal(root.text, "<h1>home</h1>");
+
+  const index = await request(port, "/index.html");
+  assert.equal(index.status, 200);
+  assert.equal(index.text, "<h1>home</h1>");
+
+  const js = await request(port, "/app.js");
+  assert.equal(js.status, 200);
+  assert.equal(js.headers["content-type"], "text/javascript; charset=utf-8");
+  assert.equal(js.text, "console.log(1);");
+
+  const css = await request(port, "/styles.css");
+  assert.equal(css.status, 200);
+  assert.equal(css.headers["content-type"], "text/css; charset=utf-8");
+  assert.equal(css.text, "body{color:red}");
+
+  const txt = await request(port, "/readme.txt");
+  assert.equal(txt.status, 200);
+  assert.equal(txt.headers["content-type"], "text/plain; charset=utf-8");
+  assert.equal(txt.text, "plain text");
+
+  assert.equal((await request(port, "/missing.js")).status, 404);
+});
+
+test("default public/index.html is served at /", async (t) => {
+  const { port } = await startServer(t, { defaultPublic: true });
+  const res = await request(port, "/");
+  assert.equal(res.status, 200);
+  assert.equal(res.headers["content-type"], "text/html; charset=utf-8");
+  assert.match(res.text, /<h1>Notes<\/h1>/);
+});
+
+test("static file serving rejects path traversal", async (t) => {
+  const { port, publicDir, root } = await startServer(t);
+  await mkdir(publicDir, { recursive: true });
+  await writeFile(path.join(publicDir, "index.html"), "<h1>home</h1>");
+  await writeFile(path.join(root, "secret.txt"), "top secret");
+
+  const attempts = [
+    "/../secret.txt",
+    "/%2e%2e/secret.txt",
+    "/..%2fsecret.txt",
+    "/%2e%2e%2fsecret.txt",
+    "/sub/../../secret.txt",
+    "/..%5csecret.txt",
+  ];
+  for (const attempt of attempts) {
+    const res = await request(port, attempt);
+    assert.ok([400, 403, 404].includes(res.status), `expected blocked path ${attempt}, got ${res.status}`);
+    assert.ok(!res.text.includes("top secret"), `secret leaked for ${attempt}`);
+  }
+
+  assert.equal((await request(port, "/index.html%00.js")).status, 400);
+  assert.equal((await request(port, "/")).status, 200);
 });
 
 test("GET /api/notes lists .txt notes sorted by updatedAt descending", async (t) => {

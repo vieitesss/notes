@@ -1,9 +1,18 @@
 import http from "node:http";
+import path from "node:path";
+import { readFile, realpath, stat } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { createStore } from "./store.js";
 
 const DEFAULT_PUBLIC_DIR = fileURLToPath(new URL("../public", import.meta.url));
 const MAX_BODY_BYTES = 1024 * 1024;
+
+const CONTENT_TYPES = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".txt": "text/plain; charset=utf-8",
+};
 
 class HttpError extends Error {
   constructor(status, message) {
@@ -59,11 +68,9 @@ async function handleRequest(req, res, store, publicDir) {
       return;
     }
     if (req.method === "POST") {
-      const body = await readJsonBody(req);
-      if (!isPlainObject(body)) {
-        throw new HttpError(400, "Request body must be a JSON object");
-      }
-      const created = await store.createNote(body.name, body.content ?? "");
+      const body = await readJsonObject(req);
+      const content = body.content === undefined ? "" : body.content;
+      const created = await store.createNote(body.name, content);
       sendJson(res, 201, created);
       return;
     }
@@ -80,19 +87,13 @@ async function handleRequest(req, res, store, publicDir) {
       return;
     }
     if (req.method === "PUT") {
-      const body = await readJsonBody(req);
-      if (!isPlainObject(body)) {
-        throw new HttpError(400, "Request body must be a JSON object");
-      }
+      const body = await readJsonObject(req);
       const saved = await store.saveNote(name, body.content);
       sendJson(res, 200, saved);
       return;
     }
     if (req.method === "PATCH") {
-      const body = await readJsonBody(req);
-      if (!isPlainObject(body)) {
-        throw new HttpError(400, "Request body must be a JSON object");
-      }
+      const body = await readJsonObject(req);
       const renamed = await store.renameNote(name, body.newName);
       sendJson(res, 200, renamed);
       return;
@@ -104,7 +105,70 @@ async function handleRequest(req, res, store, publicDir) {
     return;
   }
 
+  if (req.method === "GET") {
+    await serveStatic(res, rawPath, publicDir);
+    return;
+  }
+
   sendJson(res, 404, { error: "Not found" });
+}
+
+async function serveStatic(res, rawPath, publicDir) {
+  let decoded;
+  try {
+    decoded = decodeURIComponent(rawPath);
+  } catch {
+    throw new HttpError(400, "Invalid path encoding");
+  }
+  if (decoded.includes("\0") || decoded.includes("\\")) {
+    throw new HttpError(400, "Invalid path");
+  }
+
+  const relative = decoded === "/" ? "/index.html" : decoded;
+  const root = path.resolve(publicDir);
+  const target = path.resolve(root, `.${relative}`);
+  if (target !== root && !target.startsWith(root + path.sep)) {
+    throw new HttpError(400, "Invalid path");
+  }
+
+  let realRoot;
+  let realTarget;
+  try {
+    realRoot = await realpath(root);
+    realTarget = await realpath(target);
+  } catch (err) {
+    if (err.code === "ENOENT" || err.code === "ENOTDIR") {
+      sendText(res, 404, "Not found");
+      return;
+    }
+    throw err;
+  }
+  if (!realTarget.startsWith(realRoot + path.sep)) {
+    throw new HttpError(400, "Invalid path");
+  }
+
+  let info;
+  try {
+    info = await stat(realTarget);
+  } catch (err) {
+    if (err.code === "ENOENT") {
+      sendText(res, 404, "Not found");
+      return;
+    }
+    throw err;
+  }
+  if (!info.isFile()) {
+    sendText(res, 404, "Not found");
+    return;
+  }
+
+  const data = await readFile(realTarget);
+  const type = CONTENT_TYPES[path.extname(realTarget).toLowerCase()] ?? "application/octet-stream";
+  res.writeHead(200, {
+    "content-type": type,
+    "content-length": data.length,
+  });
+  res.end(data);
 }
 
 function decodeName(rawName) {
@@ -117,6 +181,14 @@ function decodeName(rawName) {
 
 function isPlainObject(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+async function readJsonObject(req) {
+  const body = await readJsonBody(req);
+  if (!isPlainObject(body)) {
+    throw new HttpError(400, "Request body must be a JSON object");
+  }
+  return body;
 }
 
 function readJsonBody(req) {
@@ -162,4 +234,26 @@ function sendJson(res, status, body) {
     "content-length": Buffer.byteLength(payload),
   });
   res.end(payload);
+}
+
+function sendText(res, status, text) {
+  res.writeHead(status, {
+    "content-type": "text/plain; charset=utf-8",
+    "content-length": Buffer.byteLength(text),
+  });
+  res.end(text);
+}
+
+const isMain =
+  process.argv[1] !== undefined &&
+  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (isMain) {
+  const port = Number(process.env.PORT || 3000);
+  const dataDir = process.env.DATA_DIR || path.join(process.cwd(), "data");
+  const server = createServer({ dataDir });
+  server.listen(port, () => {
+    const address = server.address();
+    console.log(`Notes backend listening on port ${address.port}`);
+  });
 }
