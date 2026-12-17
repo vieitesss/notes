@@ -975,3 +975,18 @@ test("agent reads and writes leave .last-opened unchanged", async (t) => {
   assert.equal(await readFile(path.join(dataDir, ".last-opened"), "utf8"), "human");
   assert.deepEqual((await request(port, "/api/last-opened")).json, { name: "human" });
 });
+
+test("GET /llms.txt serves agent API docs without auth from the default public dir", async (t) => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), "notes-v1-docs-"));
+  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  const server = createServer({ dataDir, apiToken: TOKEN });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const { port } = server.address();
+
+  const res = await request(port, "/llms.txt");
+  assert.equal(res.status, 200);
+  assert.equal(res.headers["content-type"], "text/plain; charset=utf-8");
+  assert.ok(res.text.includes("/api/v1/notes"));
+  assert.ok(res.text.includes("NOTES_API_TOKEN"));
+});
