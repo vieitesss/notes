@@ -355,3 +355,91 @@ test("GET /api/notes lists .txt notes sorted by updatedAt descending", async (t)
     ],
   });
 });
+
+test("concurrent POST /api/notes with the same name creates exactly one note", async (t) => {
+  const { port, dataDir } = await startServer(t);
+  const attempts = Array.from({ length: 5 }, (_, i) => ({
+    content: `v${i}`,
+    pending: request(port, "/api/notes", {
+      method: "POST",
+      body: { name: "race-note", content: `v${i}` },
+    }),
+  }));
+  const results = await Promise.all(
+    attempts.map(async ({ content, pending }) => ({ content, res: await pending })),
+  );
+
+  assert.deepEqual(requestStatuses(results), [201, 409, 409, 409, 409]);
+  const winner = results.find(({ res }) => res.status === 201);
+  assert.equal(winner.res.json.content, winner.content);
+  assert.equal(await readFile(path.join(dataDir, "race-note.txt"), "utf8"), winner.content);
+});
+
+test("PATCH /api/notes/:name to the same canonical name returns 200", async (t) => {
+  const { port, dataDir } = await startServer(t);
+  await request(port, "/api/notes", {
+    method: "POST",
+    body: { name: "same", content: "keep" },
+  });
+
+  const renamed = await request(port, "/api/notes/same", {
+    method: "PATCH",
+    body: { newName: "same.txt" },
+  });
+  assert.equal(renamed.status, 200);
+  assert.equal(renamed.json.name, "same");
+  assert.deepEqual(Object.keys(renamed.json).sort(), ["name", "updatedAt"]);
+  assert.equal(await readFile(path.join(dataDir, "same.txt"), "utf8"), "keep");
+
+  const read = await request(port, "/api/notes/same");
+  assert.equal(read.status, 200);
+  assert.equal(read.json.content, "keep");
+
+  const again = await request(port, "/api/notes/same.txt", {
+    method: "PATCH",
+    body: { newName: "same" },
+  });
+  assert.equal(again.status, 200);
+});
+
+test("concurrent PATCH /api/notes/:name to the same target renames exactly one note", async (t) => {
+  const { port, dataDir } = await startServer(t);
+  await request(port, "/api/notes", {
+    method: "POST",
+    body: { name: "src1", content: "one" },
+  });
+  await request(port, "/api/notes", {
+    method: "POST",
+    body: { name: "src2", content: "two" },
+  });
+
+  const attempts = [
+    { source: "src1", content: "one" },
+    { source: "src2", content: "two" },
+  ];
+  const results = await Promise.all(
+    attempts.map(async ({ source, content }) => ({
+      source,
+      content,
+      res: await request(port, `/api/notes/${source}`, {
+        method: "PATCH",
+        body: { newName: "dst-race" },
+      }),
+    })),
+  );
+
+  assert.deepEqual(requestStatuses(results), [200, 409]);
+  const winner = results.find(({ res }) => res.status === 200);
+  const loser = results.find(({ res }) => res.status === 409);
+  assert.equal(winner.res.json.name, "dst-race");
+  assert.equal(await readFile(path.join(dataDir, "dst-race.txt"), "utf8"), winner.content);
+  assert.equal((await request(port, `/api/notes/${winner.source}`)).status, 404);
+
+  const loserRead = await request(port, `/api/notes/${loser.source}`);
+  assert.equal(loserRead.status, 200);
+  assert.equal(loserRead.json.content, loser.content);
+});
+
+function requestStatuses(results) {
+  return results.map(({ res }) => res.status).sort((a, b) => a - b);
+}
