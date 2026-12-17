@@ -115,10 +115,6 @@ function execCommandCopy({ text, html, documentRef }) {
   };
 }
 
-function runExecCommand({ text, html, documentRef }) {
-  return execCommandCopy({ text, html, documentRef });
-}
-
 export function copyToClipboard({
   text,
   html = "",
@@ -152,46 +148,30 @@ export function copyToClipboard({
       if (richWrite) {
         return richWrite.then(
           () => ({ ok: true, copied: "rich" }),
-          () => retryPlainThenExecCommand({
-            clipboard,
-            ClipboardItemCtor,
-            BlobCtor,
-            text: plainText,
-            html: richHtml,
-            documentRef,
-          }),
-        );
-      }
-      const plainWrite = tryWrite({
-        clipboard,
-        ClipboardItemCtor,
-        BlobCtor,
-        entries: [[TEXT_PLAIN, plainText]],
-      });
-      if (plainWrite) {
-        return plainWrite.then(
-          () => ({ ok: true, copied: "plain" }),
-          () => runExecCommand({ text: plainText, html: richHtml, documentRef }),
-        );
-      }
-    } else {
-      const plainWrite = tryWrite({
-        clipboard,
-        ClipboardItemCtor,
-        BlobCtor,
-        entries: [[TEXT_PLAIN, plainText]],
-      });
-      if (plainWrite) {
-        return plainWrite.then(
-          () => ({ ok: true, copied: "plain" }),
-          () => runExecCommand({ text: plainText, html: "", documentRef }),
+          () =>
+            retryPlainThenExecCommand({
+              clipboard,
+              ClipboardItemCtor,
+              BlobCtor,
+              text: plainText,
+              html: richHtml,
+              documentRef,
+            }),
         );
       }
     }
+    return retryPlainThenExecCommand({
+      clipboard,
+      ClipboardItemCtor,
+      BlobCtor,
+      text: plainText,
+      html: richHtml,
+      documentRef,
+    });
   }
 
   return Promise.resolve(
-    runExecCommand({ text: plainText, html: richHtml, documentRef }),
+    execCommandCopy({ text: plainText, html: richHtml, documentRef }),
   );
 }
 
@@ -212,8 +192,8 @@ function retryPlainThenExecCommand({
   if (plainWrite) {
     return plainWrite.then(
       () => ({ ok: true, copied: "plain" }),
-      () => runExecCommand({ text, html, documentRef }),
+      () => execCommandCopy({ text, html, documentRef }),
     );
   }
-  return runExecCommand({ text, html, documentRef });
+  return execCommandCopy({ text, html, documentRef });
 }
