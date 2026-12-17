@@ -19,6 +19,7 @@ const SHORTCUTS = [
   { keys: "/ Enter n N", description: "search, confirm, next match, previous match" },
   { keys: "Space Ctrl+p", description: "open note picker" },
   { keys: "R", description: "rename current note" },
+  { keys: "T", description: "toggle light/dark theme" },
   { keys: "?", description: "open shortcuts" },
   { keys: "Ctrl+s", description: "save note now" },
 ];
@@ -38,6 +39,7 @@ const bufferEl = document.getElementById("buffer");
 const modeIndicatorEl = document.getElementById("mode-indicator");
 const searchIndicatorEl = document.getElementById("search-indicator");
 const saveStatusEl = document.getElementById("save-status");
+const positionIndicatorEl = document.getElementById("position-indicator");
 const shortcutsButtonEl = document.getElementById("shortcuts-button");
 const overlayEl = document.getElementById("modal-overlay");
 const modalEl = document.getElementById("modal");
@@ -54,6 +56,43 @@ let saving = false;
 let saveQueued = false;
 let modal = null;
 let charWidth = 0;
+
+const THEME_STORAGE_KEY = "notes-theme";
+const darkQuery = window.matchMedia("(prefers-color-scheme: dark)");
+
+function readStoredTheme() {
+  try {
+    const value = localStorage.getItem(THEME_STORAGE_KEY);
+    return value === "light" || value === "dark" ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function applyStoredTheme() {
+  const theme = readStoredTheme();
+  if (theme) {
+    document.documentElement.dataset.theme = theme;
+  } else {
+    delete document.documentElement.dataset.theme;
+  }
+}
+
+function currentTheme() {
+  const attr = document.documentElement.dataset.theme;
+  if (attr === "light" || attr === "dark") return attr;
+  return darkQuery.matches ? "dark" : "light";
+}
+
+function toggleTheme() {
+  const next = currentTheme() === "dark" ? "light" : "dark";
+  try {
+    localStorage.setItem(THEME_STORAGE_KEY, next);
+  } catch {
+    // Theme still applies for this session when storage is unavailable.
+  }
+  document.documentElement.dataset.theme = next;
+}
 
 function requestJson(url, options) {
   return fetch(url, options).then(async (response) => {
@@ -99,7 +138,7 @@ function measureCharWidth() {
 
 function updateTitle() {
   const label = currentName ?? "Notes";
-  const available = titleEl.clientWidth || 120 * measureCharWidth();
+  const available = titleEl.clientWidth || 80 * measureCharWidth();
   const maxChars = Math.max(1, Math.floor(available / measureCharWidth()));
   titleEl.textContent = truncateMiddle(label, maxChars);
   document.title = label;
@@ -109,6 +148,7 @@ function renderStatus() {
   modeIndicatorEl.textContent = `--${editor.mode}--`;
   searchIndicatorEl.textContent =
     editor.mode === MODES.SEARCH ? `/${editor.searchQuery}` : "";
+  positionIndicatorEl.textContent = `${editor.line + 1}:${editor.col + 1}`;
   if (saveStatusEl.textContent !== saveStatus) {
     saveStatusEl.textContent = saveStatus;
   }
@@ -146,11 +186,11 @@ function renderLine(lineText, isCurrent) {
   return lineEl;
 }
 
-function renderBufferRow(gutterText, lineEl) {
+function renderBufferRow(gutterText, lineEl, isCurrent) {
   const rowEl = document.createElement("div");
   rowEl.className = "buffer-row";
   const gutterEl = document.createElement("span");
-  gutterEl.className = "gutter";
+  gutterEl.className = isCurrent ? "gutter current" : "gutter";
   gutterEl.textContent = gutterText;
   rowEl.append(gutterEl, lineEl);
   return rowEl;
@@ -165,10 +205,12 @@ function render() {
   const fragment = document.createDocumentFragment();
 
   for (let index = 0; index < lines.length; index++) {
+    const isCurrent = index === editor.line;
     fragment.appendChild(
       renderBufferRow(
         String(numbers[index]),
-        renderLine(lines[index], index === editor.line),
+        renderLine(lines[index], isCurrent),
+        isCurrent,
       ),
     );
   }
@@ -183,7 +225,7 @@ function render() {
   for (let index = 0; index < fillerCount; index++) {
     const emptyLine = document.createElement("span");
     emptyLine.className = "line";
-    fragment.appendChild(renderBufferRow("~", emptyLine));
+    fragment.appendChild(renderBufferRow("~", emptyLine, false));
   }
 
   bufferEl.replaceChildren(fragment);
@@ -203,7 +245,7 @@ async function saveNow() {
   saveTimer = null;
 
   if (editor.text === lastSavedContent) {
-    setSaveStatus("saved");
+    setSaveStatus("");
     return true;
   }
   if (saving) {
@@ -214,7 +256,6 @@ async function saveNow() {
   const name = currentName;
   const content = editor.text;
   saving = true;
-  setSaveStatus("saving...");
 
   try {
     const saved = await requestJson(
@@ -224,9 +265,8 @@ async function saveNow() {
     if (name === currentName) {
       lastSavedContent = saved?.content ?? content;
       if (editor.text === lastSavedContent) {
-        setSaveStatus("saved");
+        setSaveStatus("");
       } else {
-        setSaveStatus("unsaved");
         scheduleSave();
       }
     }
@@ -245,11 +285,7 @@ async function saveNow() {
 
 function markChanged() {
   if (!currentName) return;
-  if (editor.text === lastSavedContent) {
-    setSaveStatus("saved");
-    return;
-  }
-  setSaveStatus("unsaved");
+  if (editor.text === lastSavedContent) return;
   scheduleSave();
 }
 
@@ -258,6 +294,8 @@ function handleEditorKey(key) {
   const previousText = editor.text;
   const action = editor.handleKey(key);
   const textChanged = editor.text !== previousText;
+
+  if (key === "T" && previousMode === MODES.NORMAL) toggleTheme();
 
   if (textChanged) markChanged();
   render();
@@ -399,7 +437,7 @@ async function openNote(name) {
     lastSavedContent = editor.text;
     clearTimeout(saveTimer);
     saveTimer = null;
-    setSaveStatus("saved");
+    setSaveStatus("");
     render();
     return true;
   } catch (error) {
@@ -419,7 +457,7 @@ async function createNote(name) {
     lastSavedContent = editor.text;
     clearTimeout(saveTimer);
     saveTimer = null;
-    setSaveStatus("saved");
+    setSaveStatus("");
     render();
     return true;
   } catch (error) {
@@ -475,7 +513,7 @@ async function renameCurrentNote() {
     if (currentName === oldName) {
       currentName = renamed.name;
       updateTitle();
-      setSaveStatus("renamed");
+      setSaveStatus("");
     }
   } catch (error) {
     setSaveStatus(`rename failed: ${error.message}`);
@@ -519,10 +557,18 @@ overlayEl.addEventListener("click", (event) => {
 
 shortcutsButtonEl.addEventListener("click", () => openShortcuts());
 
+window.addEventListener("beforeunload", (event) => {
+  if (currentName && (editor.text !== lastSavedContent || saving)) {
+    event.preventDefault();
+    event.returnValue = "";
+  }
+});
+
 window.addEventListener("resize", () => {
   charWidth = 0;
   render();
 });
 
+applyStoredTheme();
 render();
 openPicker();
