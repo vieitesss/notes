@@ -132,5 +132,34 @@ export function createStore(dataDir) {
     };
   }
 
-  return { listNotes, readNote, createNote, saveNote };
+  async function renameNote(name, newName) {
+    const fromName = normalizeNoteName(name);
+    const toName = normalizeNoteName(newName);
+    const source = notePath(fromName);
+    const target = notePath(toName);
+    try {
+      await stat(source);
+    } catch (err) {
+      if (err.code === "ENOENT") {
+        throw new StoreError("NOT_FOUND", "Note not found");
+      }
+      throw err;
+    }
+    if (fromName === toName) {
+      const info = await stat(source);
+      return { name: toName, updatedAt: info.mtime.toISOString() };
+    }
+    try {
+      await stat(target);
+      throw new StoreError("EXISTS", "Target note already exists");
+    } catch (err) {
+      if (err instanceof StoreError) throw err;
+      if (err.code !== "ENOENT") throw err;
+    }
+    await rename(source, target);
+    const info = await stat(target);
+    return { name: toName, updatedAt: info.mtime.toISOString() };
+  }
+
+  return { listNotes, readNote, createNote, saveNote, renameNote };
 }

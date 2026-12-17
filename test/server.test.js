@@ -102,6 +102,30 @@ test("PUT /api/notes/:name updates a note's content", async (t) => {
   });
 });
 
+test("PATCH /api/notes/:name renames a note", async (t) => {
+  const { port, dataDir } = await startServer(t);
+  await request(port, "/api/notes", {
+    method: "POST",
+    body: { name: "draft", content: "body" },
+  });
+
+  const renamed = await request(port, "/api/notes/draft", {
+    method: "PATCH",
+    body: { newName: "final" },
+  });
+  assert.equal(renamed.status, 200);
+  assert.equal(renamed.json.name, "final");
+  assert.match(renamed.json.updatedAt, /^\d{4}-\d{2}-\d{2}T/);
+  assert.deepEqual(Object.keys(renamed.json).sort(), ["name", "updatedAt"]);
+  assert.equal(await readFile(path.join(dataDir, "final.txt"), "utf8"), "body");
+  await assert.rejects(readFile(path.join(dataDir, "draft.txt"), "utf8"), { code: "ENOENT" });
+
+  assert.equal((await request(port, "/api/notes/draft")).status, 404);
+  const read = await request(port, "/api/notes/final");
+  assert.equal(read.status, 200);
+  assert.equal(read.json.content, "body");
+});
+
 test("GET /api/notes lists .txt notes sorted by updatedAt descending", async (t) => {
   const { port, dataDir } = await startServer(t);
   await request(port, "/api/notes", { method: "POST", body: { name: "older", content: "a" } });

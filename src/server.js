@@ -88,6 +88,15 @@ async function handleRequest(req, res, store, publicDir) {
       sendJson(res, 200, saved);
       return;
     }
+    if (req.method === "PATCH") {
+      const body = await readJsonBody(req);
+      if (!isPlainObject(body)) {
+        throw new HttpError(400, "Request body must be a JSON object");
+      }
+      const renamed = await store.renameNote(name, body.newName);
+      sendJson(res, 200, renamed);
+      return;
+    }
   }
 
   if (rawPath.startsWith("/api/")) {
