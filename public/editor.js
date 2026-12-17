@@ -1,0 +1,545 @@
+export const MODES = Object.freeze({
+  NORMAL: "NORMAL",
+  INSERT: "INSERT",
+  SEARCH: "SEARCH",
+});
+
+export const ACTIONS = Object.freeze({
+  OPEN_PICKER: "open-picker",
+  OPEN_SHORTCUTS: "open-shortcuts",
+  RENAME_NOTE: "rename-note",
+  SAVE: "save",
+});
+
+export function relativeLineNumbers(lineCount, cursorLine) {
+  const count = Math.max(0, Math.floor(lineCount));
+  if (count === 0) return [];
+  const current = Math.min(Math.max(0, Math.floor(cursorLine)), count - 1);
+  return Array.from({ length: count }, (_, index) =>
+    index === current ? current + 1 : Math.abs(index - current),
+  );
+}
+
+export function truncateMiddle(text, maxChars) {
+  const value = String(text ?? "");
+  if (maxChars <= 0) return "";
+  if (value.length <= maxChars) return value;
+  if (maxChars <= 3) return value.slice(0, maxChars);
+  const keep = maxChars - 3;
+  const left = Math.ceil(keep / 2);
+  const right = keep - left;
+  return value.slice(0, left) + "..." + (right > 0 ? value.slice(-right) : "");
+}
+
+export function filterItems(items, query) {
+  const list = Array.isArray(items) ? items : [];
+  const needle = String(query ?? "").trim().toLowerCase();
+  if (!needle) return list.slice();
+  return list.filter((item) => {
+    const text =
+      typeof item === "string"
+        ? item
+        : Object.values(item ?? {})
+            .map(String)
+            .join(" ");
+    return text.toLowerCase().includes(needle);
+  });
+}
+
+function normalizeLines(text) {
+  return String(text ?? "").split("\n");
+}
+
+function isSpace(char) {
+  return /\s/.test(char);
+}
+
+export class Editor {
+  constructor(text = "") {
+    this._lines = [""];
+    this._line = 0;
+    this._col = 0;
+    this._mode = MODES.NORMAL;
+    this._undoStack = [];
+    this._pending = "";
+    this._searchQuery = "";
+    this._lastSearch = "";
+    this._searchOrigin = null;
+    this._insertDirty = false;
+    this.setContent(text);
+  }
+
+  get mode() {
+    return this._mode;
+  }
+
+  get line() {
+    return this._line;
+  }
+
+  get col() {
+    return this._col;
+  }
+
+  get lines() {
+    return this._lines.slice();
+  }
+
+  get text() {
+    return this._lines.join("\n");
+  }
+
+  get searchQuery() {
+    return this._searchQuery;
+  }
+
+  get lastSearch() {
+    return this._lastSearch;
+  }
+
+  setContent(text) {
+    this._lines = normalizeLines(text);
+    this._line = 0;
+    this._col = 0;
+    this._mode = MODES.NORMAL;
+    this._undoStack = [];
+    this._pending = "";
+    this._searchQuery = "";
+    this._lastSearch = "";
+    this._searchOrigin = null;
+    this._insertDirty = false;
+  }
+
+  handleKey(rawKey) {
+    let key = rawKey;
+    if (key === "Esc") key = "Escape";
+    if (key === "Space") key = " ";
+    if (key === "Ctrl+s") return ACTIONS.SAVE;
+
+    if (this._mode === MODES.INSERT) return this._handleInsert(key);
+    if (this._mode === MODES.SEARCH) return this._handleSearch(key);
+    return this._handleNormal(key);
+  }
+
+  _handleNormal(key) {
+    const pending = this._pending;
+    this._pending = "";
+
+    if (pending === "g" && key === "g") {
+      this._setCursor(0, 0);
+      return null;
+    }
+    if (pending === "d" && key === "d") {
+      this._deleteLine();
+      return null;
+    }
+
+    switch (key) {
+      case "h":
+      case "ArrowLeft":
+        this._moveHorizontal(-1);
+        return null;
+      case "l":
+      case "ArrowRight":
+        this._moveHorizontal(1);
+        return null;
+      case "j":
+      case "ArrowDown":
+        this._moveVertical(1);
+        return null;
+      case "k":
+      case "ArrowUp":
+        this._moveVertical(-1);
+        return null;
+      case "w":
+        this._moveWordForward();
+        return null;
+      case "b":
+        this._moveWordBackward();
+        return null;
+      case "e":
+        this._moveWordEnd();
+        return null;
+      case "0":
+        this._col = 0;
+        return null;
+      case "$":
+        this._col = this._maxNormalCol(this._line);
+        return null;
+      case "gg":
+        this._setCursor(0, 0);
+        return null;
+      case "G":
+        this._setCursor(this._lines.length - 1, 0);
+        return null;
+      case "g":
+        this._pending = "g";
+        return null;
+      case "i":
+        this._enterInsert(this._line, this._col);
+        return null;
+      case "a":
+        this._enterInsert(this._line, Math.min(this._col + 1, this._lineLength()));
+        return null;
+      case "I":
+        this._enterInsert(this._line, 0);
+        return null;
+      case "A":
+        this._enterInsert(this._line, this._lineLength());
+        return null;
+      case "o":
+        this._openLineBelow();
+        return null;
+      case "O":
+        this._openLineAbove();
+        return null;
+      case "x":
+        this._deleteChar();
+        return null;
+      case "d":
+        this._pending = "d";
+        return null;
+      case "dd":
+        this._deleteLine();
+        return null;
+      case "u":
+        this._undo();
+        return null;
+      case "/":
+        this._enterSearch();
+        return null;
+      case "n":
+        this._searchJump(1);
+        return null;
+      case "N":
+        this._searchJump(-1);
+        return null;
+      case " ":
+      case "Ctrl+p":
+        return ACTIONS.OPEN_PICKER;
+      case "R":
+        return ACTIONS.RENAME_NOTE;
+      case "?":
+        return ACTIONS.OPEN_SHORTCUTS;
+      default:
+        return null;
+    }
+  }
+
+  _handleInsert(key) {
+    if (key === "Escape") {
+      if (this._insertDirty && this._col > 0) this._col -= 1;
+      this._col = Math.min(this._col, this._maxNormalCol(this._line));
+      this._mode = MODES.NORMAL;
+      this._insertDirty = false;
+      return null;
+    }
+    if (key === "Enter") {
+      this._insertNewline();
+      return null;
+    }
+    if (key === "Backspace") {
+      this._backspace();
+      return null;
+    }
+    if (key === "ArrowLeft") {
+      this._moveHorizontal(-1);
+      return null;
+    }
+    if (key === "ArrowRight") {
+      this._moveHorizontal(1);
+      return null;
+    }
+    if (key === "ArrowUp") {
+      this._moveVertical(-1);
+      return null;
+    }
+    if (key === "ArrowDown") {
+      this._moveVertical(1);
+      return null;
+    }
+    if (typeof key === "string" && key.length === 1) {
+      this._insertText(key);
+    }
+    return null;
+  }
+
+  _handleSearch(key) {
+    if (key === "Escape") {
+      if (this._searchOrigin) {
+        this._line = this._searchOrigin.line;
+        this._col = this._searchOrigin.col;
+      }
+      this._searchOrigin = null;
+      this._searchQuery = "";
+      this._mode = MODES.NORMAL;
+      return null;
+    }
+    if (key === "Enter") {
+      const query = this._searchQuery;
+      this._searchOrigin = null;
+      this._searchQuery = "";
+      this._mode = MODES.NORMAL;
+      if (query) {
+        this._lastSearch = query;
+        this._searchJump(1);
+      }
+      return null;
+    }
+    if (key === "Backspace") {
+      this._searchQuery = this._searchQuery.slice(0, -1);
+      return null;
+    }
+    if (typeof key === "string" && key.length === 1) {
+      this._searchQuery += key;
+    }
+    return null;
+  }
+
+  _lineLength(line = this._line) {
+    return this._lines[line]?.length ?? 0;
+  }
+
+  _maxNormalCol(line = this._line) {
+    return Math.max(0, this._lineLength(line) - 1);
+  }
+
+  _maxColForCurrentMode(line = this._line) {
+    return this._mode === MODES.INSERT ? this._lineLength(line) : this._maxNormalCol(line);
+  }
+
+  _setCursor(line, col) {
+    this._line = Math.min(Math.max(0, line), this._lines.length - 1);
+    this._col = Math.min(Math.max(0, col), this._maxColForCurrentMode(this._line));
+  }
+
+  _moveHorizontal(delta) {
+    const max = this._maxColForCurrentMode(this._line);
+    this._col = Math.min(Math.max(0, this._col + delta), max);
+  }
+
+  _moveVertical(delta) {
+    this._line = Math.min(Math.max(0, this._line + delta), this._lines.length - 1);
+    this._col = Math.min(this._col, this._maxColForCurrentMode(this._line));
+  }
+
+  _toOffset(line, col) {
+    let offset = 0;
+    for (let i = 0; i < line; i++) offset += this._lines[i].length + 1;
+    return offset + col;
+  }
+
+  _fromOffset(offset) {
+    let remaining = Math.max(0, offset);
+    for (let i = 0; i < this._lines.length; i++) {
+      const length = this._lines[i].length;
+      if (remaining <= length) return { line: i, col: remaining };
+      remaining -= length + 1;
+    }
+    const last = this._lines.length - 1;
+    return { line: last, col: this._lines[last].length };
+  }
+
+  _setNormalOffset(offset) {
+    const { line, col } = this._fromOffset(offset);
+    this._setCursor(line, Math.min(col, this._maxNormalCol(line)));
+  }
+
+  _moveWordForward() {
+    const flat = this.text;
+    if (!flat) return;
+    let index = this._toOffset(this._line, this._col);
+    if (index < flat.length && !isSpace(flat[index])) {
+      while (index < flat.length && !isSpace(flat[index])) index += 1;
+    }
+    while (index < flat.length && isSpace(flat[index])) index += 1;
+    if (index >= flat.length) index = flat.length - 1;
+    this._setNormalOffset(index);
+  }
+
+  _moveWordBackward() {
+    const flat = this.text;
+    if (!flat) return;
+    let index = this._toOffset(this._line, this._col);
+    if (index <= 0) return;
+    index -= 1;
+    while (index > 0 && isSpace(flat[index])) index -= 1;
+    while (index > 0 && !isSpace(flat[index - 1])) index -= 1;
+    this._setNormalOffset(index);
+  }
+
+  _moveWordEnd() {
+    const flat = this.text;
+    if (!flat) return;
+    let index = this._toOffset(this._line, this._col);
+    if (index >= flat.length - 1) {
+      this._setNormalOffset(flat.length - 1);
+      return;
+    }
+    index += 1;
+    while (index < flat.length && isSpace(flat[index])) index += 1;
+    if (index >= flat.length) {
+      this._setNormalOffset(flat.length - 1);
+      return;
+    }
+    while (index + 1 < flat.length && !isSpace(flat[index + 1])) index += 1;
+    this._setNormalOffset(index);
+  }
+
+  _snapshot() {
+    this._undoStack.push({
+      lines: this._lines.slice(),
+      line: this._line,
+      col: this._col,
+    });
+  }
+
+  _enterInsertMode() {
+    this._mode = MODES.INSERT;
+    this._pending = "";
+    this._insertDirty = false;
+  }
+
+  _enterInsert(line, col) {
+    this._snapshot();
+    this._line = line;
+    this._col = col;
+    this._enterInsertMode();
+  }
+
+  _openLineBelow() {
+    this._snapshot();
+    this._lines.splice(this._line + 1, 0, "");
+    this._line += 1;
+    this._col = 0;
+    this._enterInsertMode();
+  }
+
+  _openLineAbove() {
+    this._snapshot();
+    this._lines.splice(this._line, 0, "");
+    this._col = 0;
+    this._enterInsertMode();
+  }
+
+  _insertText(char) {
+    const lineText = this._lines[this._line];
+    this._lines[this._line] =
+      lineText.slice(0, this._col) + char + lineText.slice(this._col);
+    this._col += char.length;
+    this._insertDirty = true;
+  }
+
+  _insertNewline() {
+    const lineText = this._lines[this._line];
+    const before = lineText.slice(0, this._col);
+    const after = lineText.slice(this._col);
+    this._lines.splice(this._line, 1, before, after);
+    this._line += 1;
+    this._col = 0;
+    this._insertDirty = true;
+  }
+
+  _backspace() {
+    if (this._col > 0) {
+      const lineText = this._lines[this._line];
+      this._lines[this._line] =
+        lineText.slice(0, this._col - 1) + lineText.slice(this._col);
+      this._col -= 1;
+      this._insertDirty = true;
+      return;
+    }
+    if (this._line > 0) {
+      const previous = this._lines[this._line - 1];
+      const current = this._lines[this._line];
+      this._lines[this._line - 1] = previous + current;
+      this._lines.splice(this._line, 1);
+      this._line -= 1;
+      this._col = previous.length;
+      this._insertDirty = true;
+    }
+  }
+
+  _deleteChar() {
+    const lineText = this._lines[this._line];
+    if (!lineText) return;
+    this._snapshot();
+    this._lines[this._line] =
+      lineText.slice(0, this._col) + lineText.slice(this._col + 1);
+    this._col = Math.min(this._col, this._maxNormalCol(this._line));
+  }
+
+  _deleteLine() {
+    this._snapshot();
+    if (this._lines.length === 1) {
+      this._lines[0] = "";
+      this._line = 0;
+      this._col = 0;
+      return;
+    }
+    this._lines.splice(this._line, 1);
+    this._line = Math.min(this._line, this._lines.length - 1);
+    this._col = Math.min(this._col, this._maxNormalCol(this._line));
+  }
+
+  _undo() {
+    const state = this._undoStack.pop();
+    if (!state) return;
+    this._lines = state.lines.slice();
+    this._line = Math.min(state.line, this._lines.length - 1);
+    this._col = Math.min(state.col, this._maxNormalCol(this._line));
+    this._mode = MODES.NORMAL;
+    this._pending = "";
+    this._insertDirty = false;
+  }
+
+  _enterSearch() {
+    this._searchOrigin = { line: this._line, col: this._col };
+    this._searchQuery = "";
+    this._pending = "";
+    this._mode = MODES.SEARCH;
+  }
+
+  _searchMatches(query) {
+    if (!query) return [];
+    const matches = [];
+    for (let line = 0; line < this._lines.length; line++) {
+      const lineText = this._lines[line];
+      let index = lineText.indexOf(query);
+      while (index !== -1) {
+        matches.push({ line, col: index });
+        index = lineText.indexOf(query, index + 1);
+      }
+    }
+    return matches;
+  }
+
+  _searchJump(direction) {
+    if (!this._lastSearch) return;
+    const matches = this._searchMatches(this._lastSearch);
+    if (matches.length === 0) return;
+
+    if (direction > 0) {
+      const next = matches.find(
+        (match) =>
+          match.line > this._line ||
+          (match.line === this._line && match.col > this._col),
+      );
+      const target = next ?? matches[0];
+      this._setCursor(target.line, target.col);
+      return;
+    }
+
+    let previous = null;
+    for (const match of matches) {
+      if (
+        match.line < this._line ||
+        (match.line === this._line && match.col < this._col)
+      ) {
+        previous = match;
+      }
+    }
+    const target = previous ?? matches[matches.length - 1];
+    this._setCursor(target.line, target.col);
+  }
+}
