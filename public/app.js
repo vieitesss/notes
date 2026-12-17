@@ -1,0 +1,526 @@
+import {
+  ACTIONS,
+  Editor,
+  MODES,
+  filterItems,
+  relativeLineNumbers,
+  truncateMiddle,
+} from "./editor.js";
+
+const SHORTCUTS = [
+  { keys: "h j k l / arrows", description: "move left, down, up, right" },
+  { keys: "w b e", description: "next word, previous word, end of word" },
+  { keys: "0 $", description: "start of line, end of line" },
+  { keys: "gg G", description: "first line, last line" },
+  { keys: "i a I A", description: "insert before, after, line start, line end" },
+  { keys: "o O", description: "open line below, open line above" },
+  { keys: "x dd u", description: "delete character, delete line, undo" },
+  { keys: "/ Enter n N", description: "search, confirm, next match, previous match" },
+  { keys: "Space Ctrl+p", description: "open note picker" },
+  { keys: "R", description: "rename current note" },
+  { keys: "?", description: "open shortcuts" },
+  { keys: "Ctrl+s", description: "save note now" },
+];
+
+const HANDLED_NAMED_KEYS = new Set([
+  "Escape",
+  "Enter",
+  "Backspace",
+  "ArrowLeft",
+  "ArrowRight",
+  "ArrowUp",
+  "ArrowDown",
+]);
+
+const titleEl = document.getElementById("note-title");
+const bufferEl = document.getElementById("buffer");
+const modeIndicatorEl = document.getElementById("mode-indicator");
+const searchIndicatorEl = document.getElementById("search-indicator");
+const saveStatusEl = document.getElementById("save-status");
+const shortcutsButtonEl = document.getElementById("shortcuts-button");
+const overlayEl = document.getElementById("modal-overlay");
+const modalEl = document.getElementById("modal");
+const modalSearchEl = document.getElementById("modal-search");
+const modalListEl = document.getElementById("modal-list");
+
+const editor = new Editor("");
+
+let currentName = null;
+let lastSavedContent = "";
+let saveStatus = "";
+let saveTimer = null;
+let saving = false;
+let saveQueued = false;
+let modal = null;
+let charWidth = 0;
+
+function requestJson(url, options) {
+  return fetch(url, options).then(async (response) => {
+    let data = null;
+    try {
+      data = await response.json();
+    } catch {
+      data = null;
+    }
+    if (!response.ok) {
+      throw new Error(data?.error || `Request failed (${response.status})`);
+    }
+    return data;
+  });
+}
+
+function jsonOptions(method, body) {
+  return {
+    method,
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  };
+}
+
+function setSaveStatus(text) {
+  saveStatus = text;
+  saveStatusEl.textContent = text;
+}
+
+function measureCharWidth() {
+  if (charWidth > 0) return charWidth;
+  const probe = document.createElement("span");
+  probe.textContent = "0000000000";
+  probe.style.position = "absolute";
+  probe.style.visibility = "hidden";
+  probe.style.whiteSpace = "pre";
+  document.body.appendChild(probe);
+  const width = probe.getBoundingClientRect().width / 10;
+  probe.remove();
+  charWidth = width > 0 ? width : 9;
+  return charWidth;
+}
+
+function updateTitle() {
+  const label = currentName ?? "Notes";
+  const available = titleEl.clientWidth || 120 * measureCharWidth();
+  const maxChars = Math.max(1, Math.floor(available / measureCharWidth()));
+  titleEl.textContent = truncateMiddle(label, maxChars);
+  document.title = label;
+}
+
+function renderStatus() {
+  modeIndicatorEl.textContent = `--${editor.mode}--`;
+  searchIndicatorEl.textContent =
+    editor.mode === MODES.SEARCH ? `/${editor.searchQuery}` : "";
+  if (saveStatusEl.textContent !== saveStatus) {
+    saveStatusEl.textContent = saveStatus;
+  }
+}
+
+function renderLine(lineText, isCurrent) {
+  const lineEl = document.createElement("span");
+  lineEl.className = "line";
+
+  if (!isCurrent) {
+    lineEl.textContent = lineText;
+    return lineEl;
+  }
+
+  const col = editor.col;
+  if (editor.mode === MODES.INSERT) {
+    if (col > 0) lineEl.appendChild(document.createTextNode(lineText.slice(0, col)));
+    const cursorEl = document.createElement("span");
+    cursorEl.className = "cursor insert";
+    lineEl.appendChild(cursorEl);
+    if (col < lineText.length) {
+      lineEl.appendChild(document.createTextNode(lineText.slice(col)));
+    }
+    return lineEl;
+  }
+
+  if (col > 0) lineEl.appendChild(document.createTextNode(lineText.slice(0, col)));
+  const cursorEl = document.createElement("span");
+  cursorEl.className = "cursor";
+  cursorEl.textContent = lineText[col] ?? " ";
+  lineEl.appendChild(cursorEl);
+  if (col + 1 < lineText.length) {
+    lineEl.appendChild(document.createTextNode(lineText.slice(col + 1)));
+  }
+  return lineEl;
+}
+
+function renderBufferRow(gutterText, lineEl) {
+  const rowEl = document.createElement("div");
+  rowEl.className = "buffer-row";
+  const gutterEl = document.createElement("span");
+  gutterEl.className = "gutter";
+  gutterEl.textContent = gutterText;
+  rowEl.append(gutterEl, lineEl);
+  return rowEl;
+}
+
+function render() {
+  updateTitle();
+  renderStatus();
+
+  const lines = editor.lines;
+  const numbers = relativeLineNumbers(lines.length, editor.line);
+  const fragment = document.createDocumentFragment();
+
+  for (let index = 0; index < lines.length; index++) {
+    fragment.appendChild(
+      renderBufferRow(
+        String(numbers[index]),
+        renderLine(lines[index], index === editor.line),
+      ),
+    );
+  }
+
+  const lineHeight = parseFloat(getComputedStyle(document.body).lineHeight) || 22;
+  const availableHeight =
+    bufferEl.clientHeight || Math.max(0, window.innerHeight - 120);
+  const fillerCount = Math.max(
+    0,
+    Math.floor(availableHeight / lineHeight) - lines.length,
+  );
+  for (let index = 0; index < fillerCount; index++) {
+    const emptyLine = document.createElement("span");
+    emptyLine.className = "line";
+    fragment.appendChild(renderBufferRow("~", emptyLine));
+  }
+
+  bufferEl.replaceChildren(fragment);
+}
+
+function scheduleSave() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    saveTimer = null;
+    saveNow();
+  }, 400);
+}
+
+async function saveNow() {
+  if (!currentName) return true;
+  clearTimeout(saveTimer);
+  saveTimer = null;
+
+  if (editor.text === lastSavedContent) {
+    setSaveStatus("saved");
+    return true;
+  }
+  if (saving) {
+    saveQueued = true;
+    return true;
+  }
+
+  const name = currentName;
+  const content = editor.text;
+  saving = true;
+  setSaveStatus("saving...");
+
+  try {
+    const saved = await requestJson(
+      `/api/notes/${encodeURIComponent(name)}`,
+      jsonOptions("PUT", { content }),
+    );
+    if (name === currentName) {
+      lastSavedContent = saved?.content ?? content;
+      if (editor.text === lastSavedContent) {
+        setSaveStatus("saved");
+      } else {
+        setSaveStatus("unsaved");
+        scheduleSave();
+      }
+    }
+    return true;
+  } catch (error) {
+    if (name === currentName) setSaveStatus(`save failed: ${error.message}`);
+    return false;
+  } finally {
+    saving = false;
+    if (saveQueued) {
+      saveQueued = false;
+      if (editor.text !== lastSavedContent) saveNow();
+    }
+  }
+}
+
+function markChanged() {
+  if (!currentName) return;
+  if (editor.text === lastSavedContent) {
+    setSaveStatus("saved");
+    return;
+  }
+  setSaveStatus("unsaved");
+  scheduleSave();
+}
+
+function handleEditorKey(key) {
+  const previousMode = editor.mode;
+  const previousText = editor.text;
+  const action = editor.handleKey(key);
+  const textChanged = editor.text !== previousText;
+
+  if (textChanged) markChanged();
+  render();
+
+  if (previousMode === MODES.INSERT && editor.mode === MODES.NORMAL) {
+    saveNow();
+  }
+
+  if (action === ACTIONS.OPEN_PICKER) openPicker();
+  else if (action === ACTIONS.OPEN_SHORTCUTS) openShortcuts();
+  else if (action === ACTIONS.RENAME_NOTE) renameCurrentNote();
+  else if (action === ACTIONS.SAVE) saveNow();
+}
+
+function keyFromEvent(event) {
+  if (event.ctrlKey || event.metaKey) {
+    const lower = event.key.toLowerCase();
+    if (lower === "p") return "Ctrl+p";
+    if (lower === "s") return "Ctrl+s";
+    return null;
+  }
+  if (event.altKey) return null;
+  return event.key;
+}
+
+function isEditorKey(key) {
+  if (key === "Ctrl+p" || key === "Ctrl+s") return true;
+  return key.length === 1 || HANDLED_NAMED_KEYS.has(key);
+}
+
+function openModal({ kind, notes = [], placeholder }) {
+  modal = { kind, notes, query: "", highlighted: 0, items: [] };
+  modalSearchEl.value = "";
+  modalSearchEl.placeholder = placeholder;
+  overlayEl.hidden = false;
+  modalEl.setAttribute("aria-label", kind === "picker" ? "Note picker" : "Shortcuts");
+  renderModal();
+  modalSearchEl.focus();
+}
+
+function closeModal() {
+  modal = null;
+  overlayEl.hidden = true;
+  modalListEl.replaceChildren();
+  modalSearchEl.blur();
+}
+
+function buildModalItems() {
+  if (!modal) return [];
+  if (modal.kind === "shortcuts") {
+    return filterItems(SHORTCUTS, modal.query).map((item) => ({
+      type: "shortcut",
+      label: `${item.keys.padEnd(20)} ${item.description}`,
+    }));
+  }
+
+  const names = modal.notes.map((note) => note.name);
+  const items = filterItems(names, modal.query).map((name) => ({
+    type: "note",
+    label: name,
+    name,
+  }));
+  const query = modal.query.trim();
+  if (query && !names.includes(query)) {
+    items.push({ type: "create", label: `+ create "${query}"`, name: query });
+  }
+  return items;
+}
+
+function renderModal() {
+  if (!modal) {
+    overlayEl.hidden = true;
+    return;
+  }
+  overlayEl.hidden = false;
+
+  const items = buildModalItems();
+  modal.items = items;
+  if (modal.highlighted >= items.length) {
+    modal.highlighted = Math.max(0, items.length - 1);
+  }
+
+  const fragment = document.createDocumentFragment();
+  items.forEach((item, index) => {
+    const itemEl = document.createElement("li");
+    itemEl.className = "modal-item";
+    if (item.type === "note" || item.type === "create") {
+      itemEl.classList.add("picker-item");
+    }
+    if (index === modal.highlighted) itemEl.classList.add("highlighted");
+    itemEl.textContent = item.label;
+    itemEl.addEventListener("click", () => {
+      modal.highlighted = index;
+      activateModalItem(item);
+    });
+    fragment.appendChild(itemEl);
+  });
+
+  if (items.length === 0) {
+    const emptyEl = document.createElement("li");
+    emptyEl.className = "modal-item";
+    emptyEl.textContent =
+      modal.kind === "picker"
+        ? "No notes yet - type a name to create one"
+        : "No matching shortcuts";
+    fragment.appendChild(emptyEl);
+  }
+
+  modalListEl.replaceChildren(fragment);
+}
+
+async function activateModalItem(
+  item = modal?.items?.[modal?.highlighted],
+) {
+  if (!modal || !item) return;
+  if (item.type === "note") {
+    const opened = await openNote(item.name);
+    if (opened) closeModal();
+  } else if (item.type === "create") {
+    const created = await createNote(item.name);
+    if (created) closeModal();
+  }
+}
+
+function moveModalHighlight(delta) {
+  if (!modal) return;
+  const count = modal.items.length;
+  if (count === 0) return;
+  modal.highlighted = (modal.highlighted + delta + count) % count;
+  renderModal();
+}
+
+async function openNote(name) {
+  try {
+    const note = await requestJson(`/api/notes/${encodeURIComponent(name)}`);
+    currentName = note.name;
+    editor.setContent(note.content ?? "");
+    lastSavedContent = editor.text;
+    clearTimeout(saveTimer);
+    saveTimer = null;
+    setSaveStatus("saved");
+    render();
+    return true;
+  } catch (error) {
+    setSaveStatus(`open failed: ${error.message}`);
+    return false;
+  }
+}
+
+async function createNote(name) {
+  try {
+    const created = await requestJson(
+      "/api/notes",
+      jsonOptions("POST", { name, content: "" }),
+    );
+    currentName = created.name;
+    editor.setContent(created.content ?? "");
+    lastSavedContent = editor.text;
+    clearTimeout(saveTimer);
+    saveTimer = null;
+    setSaveStatus("saved");
+    render();
+    return true;
+  } catch (error) {
+    setSaveStatus(`create failed: ${error.message}`);
+    return false;
+  }
+}
+
+async function openPicker() {
+  if (currentName && editor.text !== lastSavedContent) {
+    const saved = await saveNow();
+    if (!saved) return;
+  }
+  let notes = [];
+  try {
+    const data = await requestJson("/api/notes");
+    notes = Array.isArray(data?.notes) ? data.notes : [];
+  } catch (error) {
+    setSaveStatus(`could not load notes: ${error.message}`);
+  }
+  openModal({
+    kind: "picker",
+    notes,
+    placeholder: "Search notes or create new...",
+  });
+}
+
+function openShortcuts() {
+  openModal({
+    kind: "shortcuts",
+    placeholder: "Search shortcuts...",
+  });
+}
+
+async function renameCurrentNote() {
+  if (!currentName) return;
+  const answer = window.prompt("Rename note", currentName);
+  if (answer === null) return;
+  const newName = answer.trim();
+  if (!newName || newName === currentName) return;
+
+  if (editor.text !== lastSavedContent) {
+    const saved = await saveNow();
+    if (!saved) return;
+  }
+
+  const oldName = currentName;
+  try {
+    const renamed = await requestJson(
+      `/api/notes/${encodeURIComponent(oldName)}`,
+      jsonOptions("PATCH", { newName }),
+    );
+    if (currentName === oldName) {
+      currentName = renamed.name;
+      updateTitle();
+      setSaveStatus("renamed");
+    }
+  } catch (error) {
+    setSaveStatus(`rename failed: ${error.message}`);
+  }
+}
+
+document.addEventListener("keydown", (event) => {
+  if (modal) {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      closeModal();
+    } else if (event.key === "ArrowDown") {
+      event.preventDefault();
+      moveModalHighlight(1);
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      moveModalHighlight(-1);
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      activateModalItem();
+    }
+    return;
+  }
+
+  const key = keyFromEvent(event);
+  if (key === null || !isEditorKey(key)) return;
+  event.preventDefault();
+  handleEditorKey(key);
+});
+
+modalSearchEl.addEventListener("input", () => {
+  if (!modal) return;
+  modal.query = modalSearchEl.value;
+  modal.highlighted = 0;
+  renderModal();
+});
+
+overlayEl.addEventListener("click", (event) => {
+  if (event.target === overlayEl) closeModal();
+});
+
+shortcutsButtonEl.addEventListener("click", () => openShortcuts());
+
+window.addEventListener("resize", () => {
+  charWidth = 0;
+  render();
+});
+
+render();
+openPicker();

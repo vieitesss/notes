@@ -310,7 +310,9 @@ test("default public/index.html is served at /", async (t) => {
   const res = await request(port, "/");
   assert.equal(res.status, 200);
   assert.equal(res.headers["content-type"], "text/html; charset=utf-8");
-  assert.match(res.text, /<h1>Notes<\/h1>/);
+  assert.match(res.text, /<title>Notes<\/title>/);
+  assert.match(res.text, /id="buffer"/);
+  assert.match(res.text, /src="\/app\.js"/);
 });
 
 test("static file serving rejects path traversal", async (t) => {

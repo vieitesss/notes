@@ -4,11 +4,36 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Notes</title>
+    <link rel="stylesheet" href="/style.css" />
   </head>
   <body>
-    <main>
-      <h1>Notes</h1>
-      <p>Notes app placeholder.</p>
+    <main class="app">
+      <div id="note-title" class="note-title"></div>
+      <div id="buffer" class="buffer" aria-label="Note editor"></div>
+      <footer class="statusline">
+        <span class="status-left">
+          <span id="mode-indicator">--NORMAL--</span>
+          <span id="search-indicator"></span>
+        </span>
+        <span id="save-status"></span>
+        <button id="shortcuts-button" class="shortcuts-link" type="button">
+          ? shortcuts
+        </button>
+      </footer>
     </main>
+    <div id="modal-overlay" class="overlay" hidden>
+      <div id="modal" class="modal" role="dialog" aria-modal="true">
+        <input
+          id="modal-search"
+          class="modal-search"
+          type="text"
+          autocomplete="off"
+          spellcheck="false"
+          placeholder="Search"
+        />
+        <ul id="modal-list" class="modal-list"></ul>
+      </div>
+    </div>
+    <script type="module" src="/app.js"></script>
   </body>
 </html>
