@@ -32,6 +32,14 @@ test("unicode form styles bold, italic and bold-italic without splitting accents
   );
 });
 
+test("unicode form passes bold Hangul through unchanged", () => {
+  assert.equal(toUnicodeText("**한**"), "한");
+});
+
+test("unicode form styles the base of NFD input and keeps its combining marks", () => {
+  assert.equal(toUnicodeText("**e\u0301**"), "\u{1D5F2}\u0301");
+});
+
 test("unicode form maps bold and italic digits according to the available alphabets", () => {
   assert.equal(
     toUnicodeText("**A1**"),
