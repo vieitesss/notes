@@ -933,3 +933,140 @@ test("undo after a reload cannot restore pre-reload text or overwrite the agent 
   assert.equal(api.getNote("x").revision, agentNote.revision);
   assert.equal(api.calls.filter((call) => call.method === "PUT").length, putsBefore);
 });
+
+test("saveNow waits for text typed during a conflict-copy POST before resolving", async () => {
+  const api = createFakeApi();
+  const editor = new Editor("");
+  const harness = makeHarness(api, { editor });
+  const { sync } = harness;
+
+  const opened = api.seed("A", "v1");
+  editor.setContent(opened.content);
+  sync.adoptNote(opened);
+
+  const putStarted = deferred();
+  const putGate = deferred();
+  const postStarted = deferred();
+  const postGate = deferred();
+  let putHeld = false;
+  let postHeld = false;
+  api.addBefore(async (call) => {
+    if (call.method === "PUT" && !putHeld) {
+      putHeld = true;
+      putStarted.resolve();
+      await putGate.promise;
+    }
+    if (call.method === "POST" && !postHeld) {
+      postHeld = true;
+      postStarted.resolve();
+      await postGate.promise;
+    }
+  });
+
+  editor.setContent("v2");
+  sync.noteChanged();
+  const firstSave = sync.saveNow();
+  await putStarted.promise;
+
+  editor.setContent("v3");
+  sync.noteChanged();
+  const secondSave = sync.saveNow();
+
+  api.setNote("A", "agent-v2");
+  putGate.resolve();
+  await postStarted.promise;
+
+  editor.setContent("v4");
+  sync.noteChanged();
+  postGate.resolve();
+
+  assert.equal(await secondSave, true);
+  assert.equal(await firstSave, true);
+  const copyName = "A (conflict 2026-01-02 030405)";
+  assert.equal(sync.currentName, copyName);
+  assert.equal(api.getNote(copyName).content, "v4");
+  assert.equal(editor.text, "v4");
+  assert.equal(sync.isDirty(), false);
+  assert.equal(api.calls.filter((call) => call.method === "POST").length, 1);
+});
+
+test("saveNow waits for text typed during a successful PUT before resolving", async () => {
+  const api = createFakeApi();
+  const editor = new Editor("");
+  const harness = makeHarness(api, { editor });
+  const { sync } = harness;
+
+  const opened = api.seed("A", "v1");
+  editor.setContent(opened.content);
+  sync.adoptNote(opened);
+
+  const putStarted = deferred();
+  const putGate = deferred();
+  let putHeld = false;
+  api.addBefore(async (call) => {
+    if (call.method === "PUT" && !putHeld) {
+      putHeld = true;
+      putStarted.resolve();
+      await putGate.promise;
+    }
+  });
+
+  editor.setContent("v2");
+  sync.noteChanged();
+  const savePromise = sync.saveNow();
+  await putStarted.promise;
+
+  editor.setContent("v3");
+  sync.noteChanged();
+  putGate.resolve();
+
+  assert.equal(await savePromise, true);
+  assert.equal(api.getNote("A").content, "v3");
+  assert.equal(editor.text, "v3");
+  assert.equal(sync.isDirty(), false);
+});
+
+test("a second save queued behind a conflicting save makes exactly one conflict copy", async () => {
+  const api = createFakeApi();
+  const editor = new Editor("");
+  const harness = makeHarness(api, { editor });
+  const { sync } = harness;
+
+  const opened = api.seed("A", "base");
+  editor.setContent(opened.content);
+  sync.adoptNote(opened);
+
+  const putStarted = deferred();
+  const putGate = deferred();
+  let putHeld = false;
+  api.addBefore(async (call) => {
+    if (call.method === "PUT" && !putHeld) {
+      putHeld = true;
+      putStarted.resolve();
+      await putGate.promise;
+    }
+  });
+
+  editor.setContent("base one");
+  sync.noteChanged();
+  const firstSave = sync.saveNow();
+  await putStarted.promise;
+
+  editor.setContent("base one two");
+  sync.noteChanged();
+  const secondSave = sync.saveNow();
+
+  api.setNote("A", "agent");
+  putGate.resolve();
+
+  assert.equal(await firstSave, true);
+  assert.equal(await secondSave, true);
+  const posts = api.calls.filter((call) => call.method === "POST");
+  assert.equal(posts.length, 1);
+  const copyName = "A (conflict 2026-01-02 030405)";
+  assert.equal(api.getNote(copyName).content, "base one two");
+  assert.equal(api.getNote("A").content, "agent");
+  assert.equal(sync.currentName, copyName);
+  assert.equal(editor.text, "base one two");
+  assert.equal(sync.isDirty(), false);
+});
