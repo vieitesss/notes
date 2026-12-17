@@ -2,6 +2,8 @@ import {
   ACTIONS,
   Editor,
   MODES,
+  computeMobileInputPosition,
+  computeScrollTopForCursor,
   filterItems,
   focusMobileInput,
   isMobileEnvironment,
@@ -193,6 +195,68 @@ function renderLine(lineText, isCurrent) {
   return lineEl;
 }
 
+function syncVisualViewport() {
+  const root = document.documentElement;
+  if (!editor.insertOnly) {
+    root.style.removeProperty("--viewport-height");
+    root.style.removeProperty("--viewport-top");
+    return;
+  }
+  const vv = window.visualViewport;
+  const height = vv ? vv.height : window.innerHeight;
+  const top = vv ? vv.offsetTop : 0;
+  root.style.setProperty("--viewport-height", `${height}px`);
+  root.style.setProperty("--viewport-top", `${top}px`);
+}
+
+function getCursorRect() {
+  const cursorEl = bufferEl.querySelector(".cursor");
+  if (!cursorEl) return null;
+  const rect = cursorEl.getBoundingClientRect();
+  if (rect.height > 0) return rect;
+  const rowEl = cursorEl.closest(".buffer-row");
+  if (!rowEl) return rect;
+  const rowRect = rowEl.getBoundingClientRect();
+  return {
+    top: rowRect.top,
+    bottom: rowRect.bottom,
+    left: rect.left,
+    right: rect.right,
+    width: rect.width,
+    height: rowRect.height,
+  };
+}
+
+function scrollCursorIntoView() {
+  if (!editor.insertOnly) return;
+  const cursorRect = getCursorRect();
+  if (!cursorRect) return;
+  const containerRect = bufferEl.getBoundingClientRect();
+  const nextScrollTop = computeScrollTopForCursor(
+    bufferEl.scrollTop,
+    containerRect,
+    cursorRect,
+  );
+  if (nextScrollTop !== bufferEl.scrollTop) {
+    bufferEl.scrollTop = nextScrollTop;
+  }
+}
+
+function syncMobileInputPosition() {
+  if (!mobileInputEl || !editor.insertOnly) return;
+  const cursorRect = getCursorRect();
+  const vv = window.visualViewport;
+  const viewportRect = {
+    top: vv ? vv.offsetTop : 0,
+    left: vv ? vv.offsetLeft : 0,
+    width: vv ? vv.width : window.innerWidth,
+    height: vv ? vv.height : window.innerHeight,
+  };
+  const pos = computeMobileInputPosition(cursorRect, viewportRect);
+  mobileInputEl.style.top = `${pos.top}px`;
+  mobileInputEl.style.left = `${pos.left}px`;
+}
+
 function syncMobileMode() {
   const mobile = isMobileEnvironment({
     userAgentData: navigator.userAgentData,
@@ -201,6 +265,8 @@ function syncMobileMode() {
     innerWidth: window.innerWidth,
   });
   editor.setInsertOnly(mobile);
+  document.documentElement.classList.toggle("is-mobile", mobile);
+  syncVisualViewport();
   if (!mobile && mobileInputEl && document.activeElement === mobileInputEl) {
     mobileInputEl.value = "";
     mobileInputEl.blur();
@@ -295,6 +361,7 @@ function render() {
     );
   }
 
+  const scrollTop = bufferEl.scrollTop;
   bufferEl.replaceChildren(fragment);
 
   const lineHeight = parseFloat(getComputedStyle(document.body).lineHeight) || 22;
@@ -311,6 +378,11 @@ function render() {
     const emptyLine = document.createElement("span");
     emptyLine.className = "line";
     bufferEl.appendChild(renderBufferRow("~", emptyLine, false));
+  }
+  bufferEl.scrollTop = scrollTop;
+  if (editor.insertOnly) {
+    scrollCursorIntoView();
+    syncMobileInputPosition();
   }
 }
 
@@ -679,6 +751,19 @@ window.addEventListener("resize", () => {
   syncMobileMode();
   render();
 });
+
+if (window.visualViewport) {
+  const handleViewportChange = () => {
+    if (!editor.insertOnly) return;
+    syncVisualViewport();
+    if (document.activeElement === mobileInputEl) {
+      scrollCursorIntoView();
+    }
+    syncMobileInputPosition();
+  };
+  window.visualViewport.addEventListener("resize", handleViewportChange);
+  window.visualViewport.addEventListener("scroll", handleViewportChange);
+}
 
 applyStoredTheme();
 syncMobileMode();

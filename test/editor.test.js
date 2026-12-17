@@ -5,6 +5,8 @@ import {
   Editor,
   MOBILE_BREAKPOINT,
   MODES,
+  computeMobileInputPosition,
+  computeScrollTopForCursor,
   filterItems,
   focusMobileInput,
   isMobileEnvironment,
@@ -649,4 +651,55 @@ test("keysFromInputText converts soft-keyboard text and newlines into editor key
     "Enter",
     "!",
   ]);
+});
+
+test("computeScrollTopForCursor preserves scroll when cursor is visible and scrolls minimally otherwise", () => {
+  const container = { top: 40, bottom: 440 };
+
+  // Cursor inside viewport: preserve scrollTop
+  assert.equal(computeScrollTopForCursor(200, container, { top: 100, bottom: 122 }), 200);
+  assert.equal(computeScrollTopForCursor(200, container, { top: 40, bottom: 440 }), 200);
+
+  // Cursor above viewport: scroll up just enough
+  assert.equal(computeScrollTopForCursor(200, container, { top: 15, bottom: 37 }), 175);
+  assert.equal(computeScrollTopForCursor(10, container, { top: 0, bottom: 22 }), 0);
+
+  // Cursor below viewport: scroll down just enough
+  assert.equal(computeScrollTopForCursor(200, container, { top: 430, bottom: 452 }), 212);
+
+  // Missing rects: preserve scrollTop
+  assert.equal(computeScrollTopForCursor(123, container, null), 123);
+  assert.equal(computeScrollTopForCursor(123, null, { top: 0, bottom: 20 }), 123);
+});
+
+test("computeMobileInputPosition tracks cursor and clamps within the visual viewport", () => {
+  const viewport = { top: 0, left: 0, width: 390, height: 420 };
+
+  // Cursor inside viewport
+  assert.deepEqual(
+    computeMobileInputPosition({ top: 180, left: 120 }, viewport),
+    { top: 180, left: 120 },
+  );
+
+  // Cursor outside viewport gets clamped inside
+  assert.deepEqual(
+    computeMobileInputPosition({ top: -50, left: -10 }, viewport),
+    { top: 0, left: 0 },
+  );
+  assert.deepEqual(
+    computeMobileInputPosition({ top: 600, left: 500 }, viewport),
+    { top: 419, left: 389 },
+  );
+
+  // Visual viewport with non-zero offset
+  assert.deepEqual(
+    computeMobileInputPosition({ top: 10, left: 50 }, { top: 30, left: 0, width: 390, height: 300 }),
+    { top: 30, left: 50 },
+  );
+
+  // Missing cursor falls back to viewport origin
+  assert.deepEqual(
+    computeMobileInputPosition(null, { top: 20, left: 10, width: 390, height: 300 }),
+    { top: 20, left: 10 },
+  );
 });

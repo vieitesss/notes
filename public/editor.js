@@ -49,6 +49,30 @@ export function focusMobileInput(inputEl, activeElement) {
   return true;
 }
 
+export function computeScrollTopForCursor(scrollTop, containerRect, cursorRect) {
+  if (!containerRect || !cursorRect) return scrollTop;
+  if (cursorRect.top < containerRect.top) {
+    return Math.max(0, scrollTop - (containerRect.top - cursorRect.top));
+  }
+  if (cursorRect.bottom > containerRect.bottom) {
+    return scrollTop + (cursorRect.bottom - containerRect.bottom);
+  }
+  return scrollTop;
+}
+
+export function computeMobileInputPosition(cursorRect, viewportRect) {
+  const minTop = viewportRect?.top ?? 0;
+  const minLeft = viewportRect?.left ?? 0;
+  const maxTop = Math.max(minTop, minTop + (viewportRect?.height ?? 0) - 1);
+  const maxLeft = Math.max(minLeft, minLeft + (viewportRect?.width ?? 0) - 1);
+  const rawTop = Number.isFinite(cursorRect?.top) ? cursorRect.top : minTop;
+  const rawLeft = Number.isFinite(cursorRect?.left) ? cursorRect.left : minLeft;
+  return {
+    top: Math.min(Math.max(rawTop, minTop), maxTop),
+    left: Math.min(Math.max(rawLeft, minLeft), maxLeft),
+  };
+}
+
 export function keyFromBeforeInput(event) {
   const inputType = event?.inputType;
   if (inputType === "deleteContentBackward") return "Backspace";
