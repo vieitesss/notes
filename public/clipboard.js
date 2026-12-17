@@ -77,11 +77,10 @@ function execCommandCopy({ text, html, documentRef }) {
     event.preventDefault?.();
   };
 
-  documentRef.addEventListener?.("copy", onCopy);
-  documentRef.body?.appendChild?.(textarea);
-
   let commandResult = false;
   try {
+    documentRef.addEventListener?.("copy", onCopy);
+    documentRef.body?.appendChild?.(textarea);
     textarea.focus?.({ preventScroll: true });
     textarea.select?.();
     commandResult = documentRef.execCommand(COPY_COMMAND) === true;
@@ -98,7 +97,11 @@ function execCommandCopy({ text, html, documentRef }) {
       try {
         previousFocus.focus({ preventScroll: true });
       } catch {
-        previousFocus.focus();
+        try {
+          previousFocus.focus();
+        } catch {
+          // Focus restoration is best effort.
+        }
       }
     }
   }
