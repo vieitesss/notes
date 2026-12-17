@@ -1,0 +1,524 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import http from "node:http";
+import { mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { createServer } from "../src/server.js";
+
+const TOKEN = "obviously-fake-test-token";
+
+async function startServer(t, options = {}) {
+  const root = await mkdtemp(path.join(os.tmpdir(), "notes-v1-test-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const dataDir = options.dataDir ?? path.join(root, "data");
+  const publicDir = options.publicDir ?? path.join(root, "public");
+  const serverOptions = { dataDir, publicDir };
+  if (Object.hasOwn(options, "apiToken")) serverOptions.apiToken = options.apiToken;
+  const server = createServer(serverOptions);
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  return { port: server.address().port, dataDir, publicDir, root };
+}
+
+function request(port, rawPath, { method = "GET", body, token, headers = {} } = {}) {
+  return new Promise((resolve, reject) => {
+    const finalHeaders = { ...headers };
+    let payload;
+    if (body !== undefined) {
+      payload = typeof body === "string" ? body : JSON.stringify(body);
+      finalHeaders["content-type"] = "application/json";
+      finalHeaders["content-length"] = Buffer.byteLength(payload);
+    }
+    if (token !== undefined) {
+      finalHeaders.authorization = `Bearer ${token}`;
+    }
+    const req = http.request(
+      { host: "127.0.0.1", port, path: rawPath, method, headers: finalHeaders },
+      (res) => {
+        const chunks = [];
+        res.on("data", (chunk) => chunks.push(chunk));
+        res.on("end", () => {
+          const text = Buffer.concat(chunks).toString("utf8");
+          let json;
+          try {
+            json = JSON.parse(text);
+          } catch {
+            json = undefined;
+          }
+          resolve({ status: res.statusCode, headers: res.headers, text, json });
+        });
+      },
+    );
+    req.on("error", reject);
+    if (payload !== undefined) req.write(payload);
+    req.end();
+  });
+}
+
+function v1(port, rawPath, { token = TOKEN, ...options } = {}) {
+  return request(port, rawPath, { ...options, token });
+}
+
+function assertV1Error(res, status, code) {
+  assert.equal(res.status, status, res.text);
+  assert.equal(typeof res.json?.error, "string");
+  assert.ok(res.json.error.length > 0);
+  assert.equal(res.json.code, code);
+  assert.equal(res.json.docs, "/llms.txt");
+}
+
+async function uiCreate(port, name, content = "") {
+  const res = await request(port, "/api/notes", { method: "POST", body: { name, content } });
+  assert.equal(res.status, 201, res.text);
+  return res.json;
+}
+
+async function uiGet(port, name) {
+  return request(port, `/api/notes/${encodeURIComponent(name)}`);
+}
+
+test("v1 requires a bearer token while the UI routes stay unauthenticated", async (t) => {
+  const { port } = await startServer(t, { apiToken: TOKEN });
+
+  const missing = await request(port, "/api/v1/notes");
+  assertV1Error(missing, 401, "unauthorized");
+  assert.equal(missing.headers["www-authenticate"], "Bearer");
+  assert.ok(!missing.text.includes(TOKEN));
+
+  const wrong = await v1(port, "/api/v1/notes", { token: "wrong-obviously-fake-token" });
+  assertV1Error(wrong, 401, "unauthorized");
+  assert.equal(wrong.headers["www-authenticate"], "Bearer");
+  assert.ok(!wrong.text.includes(TOKEN));
+
+  const ok = await v1(port, "/api/v1/notes");
+  assert.equal(ok.status, 200);
+  assert.deepEqual(ok.json, { notes: [] });
+
+  const ui = await request(port, "/api/notes");
+  assert.equal(ui.status, 200);
+  assert.deepEqual(ui.json, { notes: [] });
+});
+
+test("v1 auth is checked before body parsing, routing and method errors", async (t) => {
+  const { port } = await startServer(t, { apiToken: TOKEN });
+
+  const malformed = await request(port, "/api/v1/notes", { method: "POST", body: "{" });
+  assertV1Error(malformed, 401, "unauthorized");
+
+  const unknown = await request(port, "/api/v1/does-not-exist");
+  assertV1Error(unknown, 401, "unauthorized");
+
+  const wrongMethod = await request(port, "/api/v1/notes", { method: "DELETE" });
+  assertV1Error(wrongMethod, 401, "unauthorized");
+});
+
+test("v1 fails closed with 503 when NOTES_API_TOKEN is not configured", async (t) => {
+  const previous = process.env.NOTES_API_TOKEN;
+  delete process.env.NOTES_API_TOKEN;
+  t.after(() => {
+    if (previous === undefined) delete process.env.NOTES_API_TOKEN;
+    else process.env.NOTES_API_TOKEN = previous;
+  });
+
+  const { port } = await startServer(t);
+  const disabled = await request(port, "/api/v1/notes", { token: TOKEN });
+  assertV1Error(disabled, 503, "api_disabled");
+  assert.match(disabled.json.error, /NOTES_API_TOKEN/);
+
+  const uiCreateRes = await request(port, "/api/notes", {
+    method: "POST",
+    body: { name: "human-note", content: "still works" },
+  });
+  assert.equal(uiCreateRes.status, 201);
+  assert.equal((await request(port, "/api/notes")).status, 200);
+});
+
+test("apiToken option defaults to trimmed NOTES_API_TOKEN", async (t) => {
+  const previous = process.env.NOTES_API_TOKEN;
+  process.env.NOTES_API_TOKEN = "  fake-env-token  ";
+  t.after(() => {
+    if (previous === undefined) delete process.env.NOTES_API_TOKEN;
+    else process.env.NOTES_API_TOKEN = previous;
+  });
+
+  const { port } = await startServer(t);
+  const ok = await request(port, "/api/v1/notes", { token: "fake-env-token" });
+  assert.equal(ok.status, 200);
+  assert.deepEqual(ok.json, { notes: [] });
+
+  const wrong = await request(port, "/api/v1/notes", { token: "different-fake-token" });
+  assertV1Error(wrong, 401, "unauthorized");
+});
+
+test("v1 errors share a snake_case code, docs link and human message", async (t) => {
+  const { port } = await startServer(t, { apiToken: TOKEN });
+  await v1(port, "/api/v1/notes", { method: "POST", body: { name: "existing", content: "x" } });
+
+  const malformed = await v1(port, "/api/v1/notes", { method: "POST", body: "{" });
+  assertV1Error(malformed, 400, "invalid_json");
+
+  const notObject = await v1(port, "/api/v1/notes", { method: "POST", body: "[]" });
+  assertV1Error(notObject, 400, "invalid_body");
+
+  const badName = await v1(port, "/api/v1/notes", {
+    method: "POST",
+    body: { name: "../escape", content: "x" },
+  });
+  assertV1Error(badName, 400, "invalid_name");
+
+  const unknown = await v1(port, "/api/v1/unknown");
+  assertV1Error(unknown, 404, "route_not_found");
+
+  const nested = await v1(port, "/api/v1/notes/a/b");
+  assertV1Error(nested, 404, "route_not_found");
+
+  const missingNote = await v1(port, "/api/v1/notes/absent");
+  assertV1Error(missingNote, 404, "note_not_found");
+
+  const listDelete = await v1(port, "/api/v1/notes", { method: "DELETE" });
+  assertV1Error(listDelete, 405, "method_not_allowed");
+  assert.equal(listDelete.headers.allow, "GET, POST");
+
+  const searchPost = await v1(port, "/api/v1/search", { method: "POST" });
+  assertV1Error(searchPost, 405, "method_not_allowed");
+  assert.equal(searchPost.headers.allow, "GET");
+
+  const noteDelete = await v1(port, "/api/v1/notes/existing", { method: "DELETE" });
+  assertV1Error(noteDelete, 405, "method_not_allowed");
+  assert.equal(noteDelete.headers.allow, "GET, PUT, PATCH");
+
+  const appendGet = await v1(port, "/api/v1/notes/existing/append");
+  assertV1Error(appendGet, 405, "method_not_allowed");
+  assert.equal(appendGet.headers.allow, "POST");
+});
+
+test("GET /api/v1/notes lists newest first and validates limit", async (t) => {
+  const { port, dataDir } = await startServer(t, { apiToken: TOKEN });
+  await writeFile(path.join(dataDir, "older.txt"), "a");
+  await writeFile(path.join(dataDir, "newer.txt"), "b");
+  await writeFile(path.join(dataDir, "middle.txt"), "c");
+  await utimes(
+    path.join(dataDir, "older.txt"),
+    new Date("2024-01-01T00:00:00Z"),
+    new Date("2024-01-01T00:00:00Z"),
+  );
+  await utimes(
+    path.join(dataDir, "middle.txt"),
+    new Date("2024-06-01T00:00:00Z"),
+    new Date("2024-06-01T00:00:00Z"),
+  );
+  await utimes(
+    path.join(dataDir, "newer.txt"),
+    new Date("2025-01-01T00:00:00Z"),
+    new Date("2025-01-01T00:00:00Z"),
+  );
+
+  const all = await v1(port, "/api/v1/notes");
+  assert.equal(all.status, 200);
+  assert.deepEqual(all.json, {
+    notes: [
+      { name: "newer", updatedAt: "2025-01-01T00:00:00.000Z" },
+      { name: "middle", updatedAt: "2024-06-01T00:00:00.000Z" },
+      { name: "older", updatedAt: "2024-01-01T00:00:00.000Z" },
+    ],
+  });
+
+  const limited = await v1(port, "/api/v1/notes?limit=2");
+  assert.equal(limited.status, 200);
+  assert.deepEqual(limited.json.notes.map((note) => note.name), ["newer", "middle"]);
+
+  for (const badLimit of ["0", "201", "-1", "1.5", "abc", "", " 2"]) {
+    const res = await v1(port, `/api/v1/notes?limit=${encodeURIComponent(badLimit)}`);
+    assertV1Error(res, 400, "invalid_limit");
+  }
+});
+
+test("GET /api/v1/notes defaults to a limit of 50", async (t) => {
+  const { port, dataDir } = await startServer(t, { apiToken: TOKEN });
+  for (let i = 0; i < 60; i++) {
+    await writeFile(path.join(dataDir, `note-${i}.txt`), "x");
+  }
+  const res = await v1(port, "/api/v1/notes");
+  assert.equal(res.status, 200);
+  assert.equal(res.json.notes.length, 50);
+});
+
+test("UI routes include a content-derived revision", async (t) => {
+  const { port, dataDir } = await startServer(t, { apiToken: TOKEN });
+  const first = await uiCreate(port, "first", "same");
+  const second = await uiCreate(port, "second", "same");
+  assert.ok(typeof first.revision === "string" && first.revision.length > 0);
+  assert.equal(first.revision, second.revision);
+
+  const read = await uiGet(port, "first");
+  assert.equal(read.status, 200);
+  assert.equal(read.json.revision, first.revision);
+
+  const updated = await request(port, "/api/notes/first", {
+    method: "PUT",
+    body: { content: "changed" },
+  });
+  assert.equal(updated.status, 200);
+  assert.ok(typeof updated.json.revision === "string" && updated.json.revision.length > 0);
+  assert.notEqual(updated.json.revision, first.revision);
+  assert.equal((await uiGet(port, "first")).json.revision, updated.json.revision);
+
+  await writeFile(path.join(dataDir, "first.txt"), "same");
+  const diskEdited = await uiGet(port, "first");
+  assert.equal(diskEdited.status, 200);
+  assert.equal(diskEdited.json.content, "same");
+  assert.equal(diskEdited.json.revision, second.revision);
+});
+
+test("UI PUT honors an optional revision", async (t) => {
+  const { port, dataDir } = await startServer(t, { apiToken: TOKEN });
+  const created = await uiCreate(port, "note", "v1");
+
+  const ok = await request(port, "/api/notes/note", {
+    method: "PUT",
+    body: { content: "v2", revision: created.revision },
+  });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.json.content, "v2");
+  assert.notEqual(ok.json.revision, created.revision);
+
+  const stale = await request(port, "/api/notes/note", {
+    method: "PUT",
+    body: { content: "v3", revision: created.revision },
+  });
+  assert.equal(stale.status, 409);
+  assert.equal(await readFile(path.join(dataDir, "note.txt"), "utf8"), "v2");
+
+  const missing = await request(port, "/api/notes/ghost", {
+    method: "PUT",
+    body: { content: "nope", revision: created.revision },
+  });
+  assert.equal(missing.status, 404);
+  await assert.rejects(readFile(path.join(dataDir, "ghost.txt"), "utf8"), { code: "ENOENT" });
+
+  const noRevision = await request(port, "/api/notes/ghost", {
+    method: "PUT",
+    body: { content: "created" },
+  });
+  assert.equal(noRevision.status, 200);
+  assert.equal(await readFile(path.join(dataDir, "ghost.txt"), "utf8"), "created");
+
+  const overwrite = await request(port, "/api/notes/note", {
+    method: "PUT",
+    body: { content: "last-write-wins" },
+  });
+  assert.equal(overwrite.status, 200);
+  assert.equal(await readFile(path.join(dataDir, "note.txt"), "utf8"), "last-write-wins");
+});
+
+test("POST /api/v1/notes creates a note and returns its revision", async (t) => {
+  const { port, dataDir } = await startServer(t, { apiToken: TOKEN });
+  const created = await v1(port, "/api/v1/notes", {
+    method: "POST",
+    body: { name: "first", content: "hello" },
+  });
+  assert.equal(created.status, 201);
+  assert.deepEqual(Object.keys(created.json).sort(), ["content", "name", "revision", "updatedAt"]);
+  assert.equal(created.json.name, "first");
+  assert.equal(created.json.content, "hello");
+  assert.ok(typeof created.json.revision === "string" && created.json.revision.length > 0);
+  assert.match(created.json.updatedAt, /^\d{4}-\d{2}-\d{2}T/);
+  assert.equal(await readFile(path.join(dataDir, "first.txt"), "utf8"), "hello");
+
+  const duplicate = await v1(port, "/api/v1/notes", {
+    method: "POST",
+    body: { name: "first", content: "other" },
+  });
+  assertV1Error(duplicate, 409, "note_exists");
+  assert.equal(await readFile(path.join(dataDir, "first.txt"), "utf8"), "hello");
+
+  const blank = await v1(port, "/api/v1/notes", {
+    method: "POST",
+    body: { name: "blank.txt" },
+  });
+  assert.equal(blank.status, 201);
+  assert.equal(blank.json.name, "blank");
+  assert.equal(blank.json.content, "");
+  assert.equal(await readFile(path.join(dataDir, "blank.txt"), "utf8"), "");
+});
+
+test("GET /api/v1/notes/:name reads content and a content-derived revision", async (t) => {
+  const { port, dataDir } = await startServer(t, { apiToken: TOKEN });
+  const created = await v1(port, "/api/v1/notes", {
+    method: "POST",
+    body: { name: "readable", content: "original" },
+  });
+  assert.equal(created.status, 201);
+
+  const read = await v1(port, "/api/v1/notes/readable");
+  assert.equal(read.status, 200);
+  assert.deepEqual(Object.keys(read.json).sort(), ["content", "name", "revision", "updatedAt"]);
+  assert.equal(read.json.name, "readable");
+  assert.equal(read.json.content, "original");
+  assert.equal(read.json.revision, created.json.revision);
+
+  await writeFile(path.join(dataDir, "readable.txt"), "edited on disk");
+  const diskEdited = await v1(port, "/api/v1/notes/readable");
+  assert.equal(diskEdited.status, 200);
+  assert.equal(diskEdited.json.content, "edited on disk");
+  assert.notEqual(diskEdited.json.revision, created.json.revision);
+
+  const missing = await v1(port, "/api/v1/notes/missing");
+  assertV1Error(missing, 404, "note_not_found");
+});
+
+test("PUT /api/v1/notes/:name requires a revision and never creates a note", async (t) => {
+  const { port, dataDir } = await startServer(t, { apiToken: TOKEN });
+  const created = await v1(port, "/api/v1/notes", {
+    method: "POST",
+    body: { name: "doc", content: "v1" },
+  });
+  assert.equal(created.status, 201);
+
+  const noRevision = await v1(port, "/api/v1/notes/doc", {
+    method: "PUT",
+    body: { content: "nope" },
+  });
+  assertV1Error(noRevision, 400, "revision_required");
+  assert.equal(await readFile(path.join(dataDir, "doc.txt"), "utf8"), "v1");
+
+  const missing = await v1(port, "/api/v1/notes/ghost", {
+    method: "PUT",
+    body: { content: "nope", revision: created.json.revision },
+  });
+  assertV1Error(missing, 404, "note_not_found");
+  await assert.rejects(readFile(path.join(dataDir, "ghost.txt"), "utf8"), { code: "ENOENT" });
+
+  const stale = await v1(port, "/api/v1/notes/doc", {
+    method: "PUT",
+    body: { content: "stale overwrite", revision: "not-the-current-revision" },
+  });
+  assertV1Error(stale, 409, "revision_conflict");
+  assert.equal(stale.json.currentRevision, created.json.revision);
+  assert.equal(await readFile(path.join(dataDir, "doc.txt"), "utf8"), "v1");
+
+  const updated = await v1(port, "/api/v1/notes/doc", {
+    method: "PUT",
+    body: { content: "v2", revision: created.json.revision },
+  });
+  assert.equal(updated.status, 200);
+  assert.deepEqual(Object.keys(updated.json).sort(), ["content", "name", "revision", "updatedAt"]);
+  assert.equal(updated.json.content, "v2");
+  assert.notEqual(updated.json.revision, created.json.revision);
+  assert.equal(await readFile(path.join(dataDir, "doc.txt"), "utf8"), "v2");
+
+  const staleAgain = await v1(port, "/api/v1/notes/doc", {
+    method: "PUT",
+    body: { content: "v3", revision: created.json.revision },
+  });
+  assertV1Error(staleAgain, 409, "revision_conflict");
+  assert.equal(staleAgain.json.currentRevision, updated.json.revision);
+  assert.equal(await readFile(path.join(dataDir, "doc.txt"), "utf8"), "v2");
+});
+
+test("concurrent v1 PUTs with one revision give exactly one 200", async (t) => {
+  const { port, dataDir } = await startServer(t, { apiToken: TOKEN });
+  const created = await v1(port, "/api/v1/notes", {
+    method: "POST",
+    body: { name: "race", content: "base" },
+  });
+  const revision = created.json.revision;
+
+  const attempts = Array.from({ length: 5 }, (_, i) => ({
+    content: `attempt-${i}`,
+    pending: v1(port, "/api/v1/notes/race", {
+      method: "PUT",
+      body: { content: `attempt-${i}`, revision },
+    }),
+  }));
+  const results = await Promise.all(
+    attempts.map(async ({ content, pending }) => ({ content, res: await pending })),
+  );
+
+  const statuses = results.map(({ res }) => res.status).sort((a, b) => a - b);
+  assert.deepEqual(statuses, [200, 409, 409, 409, 409]);
+  const winners = results.filter(({ res }) => res.status === 200);
+  assert.equal(winners.length, 1);
+  assert.equal(await readFile(path.join(dataDir, "race.txt"), "utf8"), winners[0].content);
+  for (const { res } of results) {
+    if (res.status === 200) continue;
+    assert.equal(res.json.code, "revision_conflict");
+    assert.equal(res.json.currentRevision, winners[0].res.json.revision);
+  }
+});
+
+test("a human UI PUT between an agent read and PUT gives the agent 409", async (t) => {
+  const { port, dataDir } = await startServer(t, { apiToken: TOKEN });
+  await v1(port, "/api/v1/notes", {
+    method: "POST",
+    body: { name: "shared", content: "agent draft" },
+  });
+  const agentRead = await v1(port, "/api/v1/notes/shared");
+  assert.equal(agentRead.status, 200);
+
+  const humanSave = await request(port, "/api/notes/shared", {
+    method: "PUT",
+    body: { content: "human wrote this" },
+  });
+  assert.equal(humanSave.status, 200);
+  assert.equal(await readFile(path.join(dataDir, "shared.txt"), "utf8"), "human wrote this");
+
+  const agentWrite = await v1(port, "/api/v1/notes/shared", {
+    method: "PUT",
+    body: { content: "agent overwrite", revision: agentRead.json.revision },
+  });
+  assertV1Error(agentWrite, 409, "revision_conflict");
+  assert.equal(agentWrite.json.currentRevision, humanSave.json.revision);
+  assert.equal(await readFile(path.join(dataDir, "shared.txt"), "utf8"), "human wrote this");
+  assert.equal((await v1(port, "/api/v1/notes/shared")).json.content, "human wrote this");
+});
+
+test("a human UI rename between an agent read and PUT gives the agent 404", async (t) => {
+  const { port, dataDir } = await startServer(t, { apiToken: TOKEN });
+  await v1(port, "/api/v1/notes", {
+    method: "POST",
+    body: { name: "draft", content: "keep" },
+  });
+  const agentRead = await v1(port, "/api/v1/notes/draft");
+  assert.equal(agentRead.status, 200);
+
+  const renamed = await request(port, "/api/notes/draft", {
+    method: "PATCH",
+    body: { newName: "final" },
+  });
+  assert.equal(renamed.status, 200);
+
+  const agentWrite = await v1(port, "/api/v1/notes/draft", {
+    method: "PUT",
+    body: { content: "agent overwrite", revision: agentRead.json.revision },
+  });
+  assertV1Error(agentWrite, 404, "note_not_found");
+  await assert.rejects(readFile(path.join(dataDir, "draft.txt"), "utf8"), { code: "ENOENT" });
+  assert.equal(await readFile(path.join(dataDir, "final.txt"), "utf8"), "keep");
+});
+
+test("UI PUT and v1 PUT with the same revision serialise so exactly one wins", async (t) => {
+  const { port, dataDir } = await startServer(t, { apiToken: TOKEN });
+  const created = await v1(port, "/api/v1/notes", {
+    method: "POST",
+    body: { name: "contested", content: "base" },
+  });
+  const revision = created.json.revision;
+
+  const [uiRes, agentRes] = await Promise.all([
+    request(port, "/api/notes/contested", {
+      method: "PUT",
+      body: { content: "ui content", revision },
+    }),
+    v1(port, "/api/v1/notes/contested", {
+      method: "PUT",
+      body: { content: "agent content", revision },
+    }),
+  ]);
+
+  const statuses = [uiRes.status, agentRes.status].sort((a, b) => a - b);
+  assert.deepEqual(statuses, [200, 409]);
+  const winnerContent = uiRes.status === 200 ? "ui content" : "agent content";
+  assert.equal(await readFile(path.join(dataDir, "contested.txt"), "utf8"), winnerContent);
+});
