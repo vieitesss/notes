@@ -1,10 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import http from "node:http";
-import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { createServer } from "../src/server.js";
+
+const SERVER_PATH = fileURLToPath(new URL("../src/server.js", import.meta.url));
+const REPO_ROOT = path.resolve(path.dirname(SERVER_PATH), "..");
 
 async function startServer(t, options = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "notes-test-"));
@@ -445,3 +450,66 @@ test("concurrent PATCH /api/notes/:name to the same target renames exactly one n
 function requestStatuses(results) {
   return results.map(({ res }) => res.status).sort((a, b) => a - b);
 }
+
+function waitForLine(child, getOutput, pattern, timeoutMs = 5000) {
+  return new Promise((resolve, reject) => {
+    const deadline = Date.now() + timeoutMs;
+    let timer;
+    const onData = () => check();
+    const cleanup = () => {
+      clearInterval(timer);
+      child.stdout.off("data", onData);
+      child.stderr.off("data", onData);
+    };
+    const check = () => {
+      const output = getOutput();
+      const match = output.match(pattern);
+      if (match) {
+        cleanup();
+        resolve(match);
+        return;
+      }
+      if (child.exitCode !== null || child.signalCode !== null) {
+        cleanup();
+        reject(new Error(`server exited before matching ${pattern}: ${output}`));
+        return;
+      }
+      if (Date.now() >= deadline) {
+        cleanup();
+        reject(new Error(`timed out waiting for ${pattern}: ${output}`));
+      }
+    };
+    timer = setInterval(check, 25);
+    child.stdout.on("data", onData);
+    child.stderr.on("data", onData);
+    check();
+  });
+}
+
+test("server starts when invoked through a symlinked directory", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "notes-symlink-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const link = path.join(root, "current");
+  await symlink(REPO_ROOT, link, "dir");
+  const entry = path.join(link, "src", "server.js");
+
+  const child = spawn(process.execPath, [entry], {
+    env: { ...process.env, PORT: "0", DATA_DIR: path.join(root, "data") },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  t.after(() => {
+    if (child.exitCode === null && child.signalCode === null) child.kill();
+  });
+  let output = "";
+  child.stdout.on("data", (chunk) => {
+    output += chunk;
+  });
+  child.stderr.on("data", (chunk) => {
+    output += chunk;
+  });
+
+  const match = await waitForLine(child, () => output, /Notes backend listening on port (\d+)/);
+  const res = await request(Number(match[1]), "/health");
+  assert.equal(res.status, 200);
+  assert.equal(res.json.ok, true);
+});
