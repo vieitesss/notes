@@ -1,0 +1,101 @@
+import { mkdirSync } from "node:fs";
+import { readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import path from "node:path";
+
+export class StoreError extends Error {
+  constructor(code, message) {
+    super(message);
+    this.name = "StoreError";
+    this.code = code;
+  }
+}
+
+export function normalizeNoteName(input) {
+  if (typeof input !== "string") {
+    throw new StoreError("INVALID_NAME", "Note name must be a string");
+  }
+  let name = input.trim();
+  while (name.endsWith(".txt")) {
+    name = name.slice(0, -4).trim();
+  }
+  if (name.length === 0) {
+    throw new StoreError("INVALID_NAME", "Note name must not be empty");
+  }
+  if (name.length > 200) {
+    throw new StoreError("INVALID_NAME", "Note name must be at most 200 characters");
+  }
+  if (
+    name.startsWith(".") ||
+    name.includes("/") ||
+    name.includes("\\") ||
+    name.includes("..") ||
+    name.includes("\0")
+  ) {
+    throw new StoreError("INVALID_NAME", "Note name contains forbidden characters");
+  }
+  return name;
+}
+
+function assertContent(content) {
+  if (typeof content !== "string") {
+    throw new StoreError("INVALID_CONTENT", "Note content must be a string");
+  }
+}
+
+export function createStore(dataDir) {
+  mkdirSync(dataDir, { recursive: true });
+
+  const notePath = (name) => path.join(dataDir, `${name}.txt`);
+
+  async function writeAtomic(target, content) {
+    const temp = path.join(dataDir, `.tmp-${process.pid}-${randomUUID()}`);
+    try {
+      await writeFile(temp, content, "utf8");
+      await rename(temp, target);
+    } catch (err) {
+      await rm(temp, { force: true }).catch(() => {});
+      throw err;
+    }
+  }
+
+  async function readNote(name) {
+    const normalized = normalizeNoteName(name);
+    try {
+      const [content, info] = await Promise.all([
+        readFile(notePath(normalized), "utf8"),
+        stat(notePath(normalized)),
+      ]);
+      return {
+        name: normalized,
+        content,
+        updatedAt: info.mtime.toISOString(),
+      };
+    } catch (err) {
+      if (err.code === "ENOENT") return null;
+      throw err;
+    }
+  }
+
+  async function createNote(name, content = "") {
+    const normalized = normalizeNoteName(name);
+    assertContent(content);
+    const target = notePath(normalized);
+    try {
+      await stat(target);
+      throw new StoreError("EXISTS", "Note already exists");
+    } catch (err) {
+      if (err instanceof StoreError) throw err;
+      if (err.code !== "ENOENT") throw err;
+    }
+    await writeAtomic(target, content);
+    const info = await stat(target);
+    return {
+      name: normalized,
+      content,
+      updatedAt: info.mtime.toISOString(),
+    };
+  }
+
+  return { readNote, createNote };
+}
