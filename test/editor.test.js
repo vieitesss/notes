@@ -321,6 +321,114 @@ test("app action keys are plain text in insert and search modes", () => {
   assert.equal(editor.searchQuery, "?R ");
 });
 
+test("C truncates the line from the cursor and enters insert mode", () => {
+  const editor = new Editor("one two\nthree");
+  press(editor, "l", "l", "l");
+  assert.deepEqual([editor.line, editor.col], [0, 3]);
+  press(editor, "C");
+  assert.equal(editor.mode, MODES.INSERT);
+  assert.equal(editor.text, "one\nthree");
+  assert.deepEqual([editor.line, editor.col], [0, 3]);
+  press(editor, "X");
+  assert.equal(editor.text, "oneX\nthree");
+  press(editor, "Escape");
+  assert.equal(editor.mode, MODES.NORMAL);
+  assert.deepEqual([editor.line, editor.col], [0, 3]);
+  press(editor, "u");
+  assert.equal(editor.text, "one two\nthree");
+});
+
+test("C on an already empty line leaves no undo snapshot", () => {
+  const editor = new Editor("abc\n");
+  press(editor, "G", "C");
+  assert.equal(editor.mode, MODES.INSERT);
+  assert.deepEqual([editor.line, editor.col], [1, 0]);
+  press(editor, "Escape");
+  press(editor, "u");
+  assert.equal(editor.text, "abc\n");
+});
+
+test("C keeps its undo snapshot and moves the cursor left when escaped immediately", () => {
+  const editor = new Editor("abcdef");
+  press(editor, "l", "l", "l", "C");
+  assert.equal(editor.mode, MODES.INSERT);
+  assert.equal(editor.text, "abc");
+  assert.deepEqual([editor.line, editor.col], [0, 3]);
+  press(editor, "Escape");
+  assert.equal(editor.mode, MODES.NORMAL);
+  assert.deepEqual([editor.line, editor.col], [0, 2]);
+  press(editor, "u");
+  assert.equal(editor.text, "abcdef");
+
+  const fromStart = new Editor("abc");
+  press(fromStart, "C");
+  assert.equal(fromStart.mode, MODES.INSERT);
+  assert.equal(fromStart.text, "");
+  assert.deepEqual([fromStart.line, fromStart.col], [0, 0]);
+  press(fromStart, "Escape");
+  assert.deepEqual([fromStart.line, fromStart.col], [0, 0]);
+  press(fromStart, "u");
+  assert.equal(fromStart.text, "abc");
+});
+
+test("typing after C can be undone together with the truncation", () => {
+  const editor = new Editor("hello world");
+  press(editor, "w", "C", ..."there", "Escape");
+  assert.equal(editor.text, "hello there");
+  press(editor, "u");
+  assert.equal(editor.text, "hello world");
+});
+
+test("S clears the current line and enters insert mode", () => {
+  const editor = new Editor("one\ntwo\nthree");
+  press(editor, "j", "l");
+  assert.deepEqual([editor.line, editor.col], [1, 1]);
+  press(editor, "S");
+  assert.equal(editor.mode, MODES.INSERT);
+  assert.equal(editor.text, "one\n\nthree");
+  assert.deepEqual([editor.line, editor.col], [1, 0]);
+  press(editor, "T", "W", "O");
+  assert.equal(editor.text, "one\nTWO\nthree");
+  press(editor, "Escape");
+  assert.deepEqual([editor.line, editor.col], [1, 2]);
+  press(editor, "u");
+  assert.equal(editor.text, "one\ntwo\nthree");
+});
+
+test("S on an already empty line leaves no undo snapshot", () => {
+  const editor = new Editor("abc\n");
+  press(editor, "G", "S");
+  assert.equal(editor.mode, MODES.INSERT);
+  assert.deepEqual([editor.line, editor.col], [1, 0]);
+  press(editor, "Escape", "u");
+  assert.equal(editor.text, "abc\n");
+});
+
+test("S keeps its undo snapshot when escaped immediately", () => {
+  const editor = new Editor("hello");
+  press(editor, "S");
+  assert.equal(editor.mode, MODES.INSERT);
+  assert.equal(editor.text, "");
+  assert.deepEqual([editor.line, editor.col], [0, 0]);
+  press(editor, "Escape");
+  assert.equal(editor.mode, MODES.NORMAL);
+  assert.deepEqual([editor.line, editor.col], [0, 0]);
+  press(editor, "u");
+  assert.equal(editor.text, "hello");
+});
+
+test("C and S are plain text in insert and search modes", () => {
+  const editor = new Editor("ab");
+  press(editor, "a", "C", "S");
+  assert.equal(editor.mode, MODES.INSERT);
+  assert.equal(editor.text, "aCSb");
+  press(editor, "Escape");
+
+  press(editor, "/", "C", "S");
+  assert.equal(editor.mode, MODES.SEARCH);
+  assert.equal(editor.searchQuery, "CS");
+});
+
 test("setContent replaces the buffer and resets editor state", () => {
   const editor = new Editor("old");
   press(editor, "A", "!", "Escape");

@@ -195,6 +195,12 @@ export class Editor {
       case "O":
         this._openLineAbove();
         return null;
+      case "C":
+        this._changeToEndOfLine();
+        return null;
+      case "S":
+        this._clearCurrentLine();
+        return null;
       case "x":
         this._deleteChar();
         return null;
@@ -429,6 +435,23 @@ export class Editor {
     this._col = 0;
     this._enterInsertMode();
     this._insertDirty = true;
+  }
+
+  _changeToEndOfLine() {
+    this._snapshot();
+    const lineText = this._lines[this._line];
+    this._lines[this._line] = lineText.slice(0, this._col);
+    this._enterInsertMode();
+    if (this._col < lineText.length) this._insertDirty = true;
+  }
+
+  _clearCurrentLine() {
+    this._snapshot();
+    const lineText = this._lines[this._line];
+    this._lines[this._line] = "";
+    this._col = 0;
+    this._enterInsertMode();
+    if (lineText.length > 0) this._insertDirty = true;
   }
 
   _insertText(char) {
