@@ -29,6 +29,9 @@
         </span>
         <span id="save-status"></span>
         <span class="status-right">
+          <button id="copy-button" class="copy-button" type="button">
+            copy
+          </button>
           <button id="shortcuts-button" class="shortcuts-link" type="button">
             ? shortcuts
           </button>
@@ -37,6 +40,7 @@
         </span>
       </footer>
     </main>
+    <div id="copy-feedback" class="copy-feedback" role="status" aria-live="polite"></div>
     <div id="modal-overlay" class="overlay" hidden>
       <div id="modal" class="modal" role="dialog" aria-modal="true">
         <input
@@ -48,6 +52,18 @@
           placeholder="Search"
         />
         <ul id="modal-list" class="modal-list"></ul>
+        <div id="modal-copy-manual" class="copy-manual" hidden>
+          <p class="copy-manual-message">
+            Could not copy automatically. Press Ctrl/Cmd+C, or long-press and Copy.
+          </p>
+          <textarea
+            id="copy-manual-text"
+            class="copy-manual-text"
+            readonly
+            aria-label="Text to copy"
+          ></textarea>
+          <button id="copy-manual-close" class="copy-manual-close" type="button">Close</button>
+        </div>
       </div>
     </div>
     <script type="module" src="/app.js"></script>

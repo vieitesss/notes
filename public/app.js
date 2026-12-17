@@ -16,6 +16,12 @@ import {
   relativeLineNumbers,
   truncateMiddle,
 } from "./editor.js";
+import {
+  toUnicodeText,
+  toWhatsAppText,
+  toRichHtml,
+} from "./note-formats.js";
+import { copyToClipboard } from "./clipboard.js";
 
 const SHORTCUTS = [
   { keys: "h j k l / arrows", description: "move left, down, up, right" },
@@ -40,6 +46,35 @@ const SHORTCUT_ACTIONS = [
   { action: "toggle-theme", keys: "T", description: "toggle light/dark theme" },
 ];
 
+const COPY_OPTIONS = [
+  {
+    type: "copy",
+    format: "linkedin",
+    label: "Copy for LinkedIn",
+    hint: "also X/Twitter",
+  },
+  {
+    type: "copy",
+    format: "whatsapp",
+    label: "Copy for WhatsApp",
+    hint: "WhatsApp formatting",
+  },
+  {
+    type: "copy",
+    format: "rich",
+    label: "Copy as rich text",
+    hint: "Gmail, Docs, Notion, Word, Slack",
+  },
+  {
+    type: "copy",
+    format: "plain",
+    label: "Copy plain text",
+    hint: "raw Markdown",
+  },
+];
+
+const COPY_FEEDBACK_MS = 3000;
+
 const HANDLED_NAMED_KEYS = new Set([
   "Escape",
   "Enter",
@@ -63,6 +98,11 @@ const overlayEl = document.getElementById("modal-overlay");
 const modalEl = document.getElementById("modal");
 const modalSearchEl = document.getElementById("modal-search");
 const modalListEl = document.getElementById("modal-list");
+const modalManualEl = document.getElementById("modal-copy-manual");
+const copyManualTextEl = document.getElementById("copy-manual-text");
+const copyManualCloseEl = document.getElementById("copy-manual-close");
+const copyButtonEl = document.getElementById("copy-button");
+const copyFeedbackEl = document.getElementById("copy-feedback");
 
 const editor = new Editor("");
 
@@ -74,6 +114,8 @@ let saving = false;
 let saveQueued = false;
 let modal = null;
 let charWidth = 0;
+let copyAttempt = 0;
+let copyFeedbackTimer = null;
 
 const THEME_STORAGE_KEY = "notes-theme";
 const darkQuery = window.matchMedia("(prefers-color-scheme: dark)");
@@ -138,6 +180,15 @@ function jsonOptions(method, body) {
 function setSaveStatus(text) {
   saveStatus = text;
   saveStatusEl.textContent = text;
+}
+
+function showCopyFeedback(message) {
+  clearTimeout(copyFeedbackTimer);
+  copyFeedbackEl.textContent = message;
+  copyFeedbackTimer = setTimeout(() => {
+    copyFeedbackTimer = null;
+    copyFeedbackEl.textContent = "";
+  }, COPY_FEEDBACK_MS);
 }
 
 function measureCharWidth() {
@@ -560,25 +611,40 @@ function isEditorKey(key) {
   return key.length === 1 || HANDLED_NAMED_KEYS.has(key);
 }
 
+function modalAriaLabel(kind) {
+  if (kind === "picker") return "Note picker";
+  if (kind === "copy") return "Copy note";
+  return "Shortcuts";
+}
+
 function openModal({ kind, notes = [], placeholder }) {
   modal = { kind, notes, query: "", highlighted: 0, items: [] };
   modalSearchEl.value = "";
   modalSearchEl.placeholder = placeholder;
+  modalSearchEl.hidden = kind === "copy";
+  modalManualEl.hidden = true;
+  modalListEl.hidden = false;
   overlayEl.hidden = false;
-  modalEl.setAttribute("aria-label", kind === "picker" ? "Note picker" : "Shortcuts");
+  modalEl.setAttribute("aria-label", modalAriaLabel(kind));
   renderModal();
-  modalSearchEl.focus();
+  if (kind !== "copy") modalSearchEl.focus();
 }
 
 function closeModal() {
   modal = null;
   overlayEl.hidden = true;
   modalListEl.replaceChildren();
+  modalListEl.hidden = false;
+  modalManualEl.hidden = true;
+  modalSearchEl.hidden = false;
   modalSearchEl.blur();
+  copyManualTextEl.value = "";
+  copyManualTextEl.blur();
 }
 
 function buildModalItems() {
   if (!modal) return [];
+  if (modal.kind === "copy") return COPY_OPTIONS;
   if (modal.kind === "shortcuts") {
     const actions = filterItems(SHORTCUT_ACTIONS, modal.query).map((item) => ({
       type: "action",
@@ -619,7 +685,14 @@ function renderModal() {
     overlayEl.hidden = true;
     return;
   }
+  if (modal.kind === "copy" && modal.manual) {
+    renderCopyManual();
+    return;
+  }
   overlayEl.hidden = false;
+  modalSearchEl.hidden = modal.kind === "copy";
+  modalListEl.hidden = false;
+  modalManualEl.hidden = true;
 
   const items = buildModalItems();
   modal.items = items;
@@ -636,6 +709,29 @@ function renderModal() {
       sectionEl.textContent = item.section;
       fragment.appendChild(sectionEl);
       lastSection = item.section;
+    }
+    if (modal.kind === "copy") {
+      const itemEl = document.createElement("li");
+      itemEl.className = "modal-item copy-item";
+      const buttonEl = document.createElement("button");
+      buttonEl.type = "button";
+      buttonEl.className = "copy-option";
+      buttonEl.dataset.format = item.format;
+      if (index === modal.highlighted) buttonEl.classList.add("highlighted");
+      const labelEl = document.createElement("span");
+      labelEl.className = "copy-label";
+      labelEl.textContent = item.label;
+      const hintEl = document.createElement("span");
+      hintEl.className = "copy-hint";
+      hintEl.textContent = item.hint;
+      buttonEl.append(labelEl, hintEl);
+      buttonEl.addEventListener("click", () => {
+        modal.highlighted = index;
+        activateModalItem(item);
+      });
+      itemEl.appendChild(buttonEl);
+      fragment.appendChild(itemEl);
+      return;
     }
     const itemEl = document.createElement("li");
     itemEl.className = "modal-item";
@@ -665,6 +761,35 @@ function renderModal() {
   }
 
   modalListEl.replaceChildren(fragment);
+  if (modal.kind === "copy") {
+    modalListEl
+      .querySelector(".copy-option.highlighted")
+      ?.focus({ preventScroll: true });
+  }
+}
+
+function renderCopyManual() {
+  overlayEl.hidden = false;
+  modalSearchEl.hidden = true;
+  modalListEl.hidden = true;
+  modalManualEl.hidden = false;
+  copyManualTextEl.value = modal.manualText;
+  copyManualTextEl.focus({ preventScroll: true });
+  copyManualTextEl.select();
+}
+
+function showCopyManual(text) {
+  modal = {
+    kind: "copy",
+    notes: [],
+    query: "",
+    highlighted: 0,
+    items: [],
+    manual: true,
+    manualText: text,
+  };
+  modalEl.setAttribute("aria-label", modalAriaLabel("copy"));
+  renderModal();
 }
 
 async function activateModalItem(
@@ -677,6 +802,8 @@ async function activateModalItem(
   } else if (item.type === "create") {
     const created = await createNote(item.name);
     if (created) closeModal();
+  } else if (item.type === "copy") {
+    copyNote(item.format);
   } else if (item.type === "action") {
     const action = item.action;
     closeModal();
@@ -698,6 +825,54 @@ function moveModalHighlight(delta) {
   if (count === 0) return;
   modal.highlighted = (modal.highlighted + delta + count) % count;
   renderModal();
+}
+
+function feedbackForCopy(format, copied) {
+  if (format === "linkedin") return "Copied for LinkedIn";
+  if (format === "whatsapp") return "Copied for WhatsApp";
+  if (format === "rich") {
+    return copied === "plain"
+      ? "Copied as plain text (rich text not available)"
+      : "Copied as rich text";
+  }
+  return "Copied plain text";
+}
+
+function copyNote(format) {
+  const markdown = editor.text;
+  if (markdown.trim() === "") {
+    closeModal();
+    showCopyFeedback("Note is empty");
+    return;
+  }
+
+  let text = markdown;
+  let html = "";
+  if (format === "linkedin") {
+    text = toUnicodeText(markdown);
+  } else if (format === "whatsapp") {
+    text = toWhatsAppText(markdown);
+  } else if (format === "rich") {
+    html = toRichHtml(markdown);
+  }
+
+  closeModal();
+  const attempt = ++copyAttempt;
+  copyToClipboard({ text, html }).then((result) => {
+    if (attempt !== copyAttempt) return;
+    if (!result.ok) {
+      showCopyManual(text);
+      return;
+    }
+    showCopyFeedback(feedbackForCopy(format, result.copied));
+  });
+}
+
+function openCopyModal() {
+  if (modal) return;
+  mobileInputEl?.blur();
+  if (editor.insertOnly) flushMobileInput();
+  openModal({ kind: "copy", placeholder: "" });
 }
 
 async function openNote(name) {
@@ -803,6 +978,43 @@ async function renameCurrentNote() {
 
 document.addEventListener("keydown", (event) => {
   if (modal) {
+    if (modal.kind === "copy" && modal.manual) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeModal();
+      } else if (event.key === "Tab") {
+        event.preventDefault();
+        const next =
+          event.shiftKey
+            ? document.activeElement === copyManualTextEl
+              ? copyManualCloseEl
+              : copyManualTextEl
+            : document.activeElement === copyManualCloseEl
+              ? copyManualTextEl
+              : copyManualCloseEl;
+        next.focus({ preventScroll: true });
+      }
+      return;
+    }
+    if (modal.kind === "copy") {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeModal();
+      } else if (event.key === "ArrowDown") {
+        event.preventDefault();
+        moveModalHighlight(1);
+      } else if (event.key === "ArrowUp") {
+        event.preventDefault();
+        moveModalHighlight(-1);
+      } else if (event.key === "Tab") {
+        event.preventDefault();
+        moveModalHighlight(event.shiftKey ? -1 : 1);
+      } else if (event.key === "Enter") {
+        event.preventDefault();
+        activateModalItem();
+      }
+      return;
+    }
     if (event.key === "Escape") {
       event.preventDefault();
       closeModal();
@@ -873,7 +1085,9 @@ overlayEl.addEventListener("click", (event) => {
 
 bufferEl.addEventListener("click", handleBufferClick);
 
+copyButtonEl.addEventListener("click", () => openCopyModal());
 shortcutsButtonEl.addEventListener("click", () => openShortcuts());
+copyManualCloseEl.addEventListener("click", () => closeModal());
 
 window.addEventListener("beforeunload", (event) => {
   if (currentName && (editor.text !== lastSavedContent || saving)) {
