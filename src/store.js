@@ -119,5 +119,18 @@ export function createStore(dataDir) {
     };
   }
 
-  return { listNotes, readNote, createNote };
+  async function saveNote(name, content) {
+    const normalized = normalizeNoteName(name);
+    assertContent(content);
+    const target = notePath(normalized);
+    await writeAtomic(target, content);
+    const info = await stat(target);
+    return {
+      name: normalized,
+      content,
+      updatedAt: info.mtime.toISOString(),
+    };
+  }
+
+  return { listNotes, readNote, createNote, saveNote };
 }

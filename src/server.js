@@ -79,6 +79,15 @@ async function handleRequest(req, res, store, publicDir) {
       sendJson(res, 200, note);
       return;
     }
+    if (req.method === "PUT") {
+      const body = await readJsonBody(req);
+      if (!isPlainObject(body)) {
+        throw new HttpError(400, "Request body must be a JSON object");
+      }
+      const saved = await store.saveNote(name, body.content);
+      sendJson(res, 200, saved);
+      return;
+    }
   }
 
   if (rawPath.startsWith("/api/")) {

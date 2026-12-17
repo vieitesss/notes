@@ -77,6 +77,31 @@ test("POST /api/notes creates a note and GET /api/notes/:name reads it", async (
   });
 });
 
+test("PUT /api/notes/:name updates a note's content", async (t) => {
+  const { port, dataDir } = await startServer(t);
+  await request(port, "/api/notes", {
+    method: "POST",
+    body: { name: "todo", content: "old" },
+  });
+
+  const updated = await request(port, "/api/notes/todo", {
+    method: "PUT",
+    body: { content: "new" },
+  });
+  assert.equal(updated.status, 200);
+  assert.equal(updated.json.name, "todo");
+  assert.equal(updated.json.content, "new");
+  assert.match(updated.json.updatedAt, /^\d{4}-\d{2}-\d{2}T/);
+  assert.equal(await readFile(path.join(dataDir, "todo.txt"), "utf8"), "new");
+
+  const read = await request(port, "/api/notes/todo");
+  assert.deepEqual(read.json, {
+    name: "todo",
+    content: "new",
+    updatedAt: updated.json.updatedAt,
+  });
+});
+
 test("GET /api/notes lists .txt notes sorted by updatedAt descending", async (t) => {
   const { port, dataDir } = await startServer(t);
   await request(port, "/api/notes", { method: "POST", body: { name: "older", content: "a" } });
