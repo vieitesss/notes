@@ -203,6 +203,12 @@ body {
   }
 }
 
+@media (max-width: 350px) {
+  .statusline {
+    font-size: 13px;
+  }
+}
+
 .copy-button,
 .shortcuts-link {
   background: none;
