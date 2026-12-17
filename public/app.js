@@ -1003,29 +1003,16 @@ document.addEventListener("keydown", (event) => {
       }
       return;
     }
-    if (modal.kind === "copy") {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        closeModal();
-      } else if (event.key === "ArrowDown") {
-        event.preventDefault();
-        moveModalHighlight(1);
-      } else if (event.key === "ArrowUp") {
-        event.preventDefault();
-        moveModalHighlight(-1);
-      } else if (event.key === "Tab") {
-        event.preventDefault();
-        moveModalHighlight(event.shiftKey ? -1 : 1);
-      } else if (event.key === "Enter") {
-        event.preventDefault();
-        activateModalItem();
-      }
+    if (modal.kind === "copy" && event.key === "Tab") {
+      event.preventDefault();
+      moveModalHighlight(event.shiftKey ? -1 : 1);
       return;
     }
     if (event.key === "Escape") {
       event.preventDefault();
       closeModal();
     } else if (
+      modal.kind !== "copy" &&
       event.ctrlKey &&
       !event.metaKey &&
       !event.altKey &&
