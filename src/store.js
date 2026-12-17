@@ -1,5 +1,5 @@
 import { mkdirSync } from "node:fs";
-import { readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { link, readdir, readFile, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 
@@ -59,6 +59,23 @@ export function createStore(dataDir) {
     }
   }
 
+  async function writeExclusive(target, content) {
+    const temp = path.join(dataDir, `.tmp-${process.pid}-${randomUUID()}`);
+    try {
+      await writeFile(temp, content, "utf8");
+      try {
+        await link(temp, target);
+      } catch (err) {
+        if (err.code === "EEXIST") {
+          throw new StoreError("EXISTS", "Note already exists");
+        }
+        throw err;
+      }
+    } finally {
+      await rm(temp, { force: true }).catch(() => {});
+    }
+  }
+
   async function readNote(name) {
     const normalized = normalizeNoteName(name);
     try {
@@ -103,14 +120,7 @@ export function createStore(dataDir) {
     const normalized = normalizeNoteName(name);
     assertContent(content);
     const target = notePath(normalized);
-    try {
-      await stat(target);
-      throw new StoreError("EXISTS", "Note already exists");
-    } catch (err) {
-      if (err instanceof StoreError) throw err;
-      if (err.code !== "ENOENT") throw err;
-    }
-    await writeAtomic(target, content);
+    await writeExclusive(target, content);
     const info = await stat(target);
     return {
       name: normalized,
@@ -137,26 +147,30 @@ export function createStore(dataDir) {
     const toName = normalizeNoteName(newName);
     const source = notePath(fromName);
     const target = notePath(toName);
+    if (fromName === toName) {
+      let info;
+      try {
+        info = await stat(source);
+      } catch (err) {
+        if (err.code === "ENOENT") {
+          throw new StoreError("NOT_FOUND", "Note not found");
+        }
+        throw err;
+      }
+      return { name: toName, updatedAt: info.mtime.toISOString() };
+    }
     try {
-      await stat(source);
+      await link(source, target);
     } catch (err) {
       if (err.code === "ENOENT") {
         throw new StoreError("NOT_FOUND", "Note not found");
       }
+      if (err.code === "EEXIST") {
+        throw new StoreError("EXISTS", "Target note already exists");
+      }
       throw err;
     }
-    if (fromName === toName) {
-      const info = await stat(source);
-      return { name: toName, updatedAt: info.mtime.toISOString() };
-    }
-    try {
-      await stat(target);
-      throw new StoreError("EXISTS", "Target note already exists");
-    } catch (err) {
-      if (err instanceof StoreError) throw err;
-      if (err.code !== "ENOENT") throw err;
-    }
-    await rename(source, target);
+    await unlink(source);
     const info = await stat(target);
     return { name: toName, updatedAt: info.mtime.toISOString() };
   }
