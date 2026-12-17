@@ -631,3 +631,305 @@ test("a 404 save copies the human text to a conflict note", async () => {
     `"x" changed elsewhere; your edits are in "${copyName}"`,
   );
 });
+
+test("switching notes during a conflict copy keeps the copy on the old note and the editor on the new one", async () => {
+  const api = createFakeApi();
+  const editor = new Editor("");
+  const harness = makeHarness(api, { editor });
+  const { sync } = harness;
+
+  const opened = api.seed("A", "A old");
+  const other = api.seed("B", "B old");
+  api.seed("A (conflict 2026-01-02 030405)", "already taken");
+  editor.setContent(opened.content);
+  sync.adoptNote(opened);
+  api.setNote("A", "agent A");
+  appendText(editor, " edit");
+  sync.noteChanged();
+
+  const postStarted = deferred();
+  const postGate = deferred();
+  let postHeld = false;
+  api.addBefore(async (call) => {
+    if (call.method === "POST" && !postHeld) {
+      postHeld = true;
+      postStarted.resolve();
+      await postGate.promise;
+    }
+  });
+
+  const savePromise = sync.saveNow();
+  await postStarted.promise;
+
+  editor.setContent(other.content);
+  sync.adoptNote(other);
+  appendText(editor, " human B");
+  sync.noteChanged();
+  postGate.resolve();
+
+  assert.equal(await savePromise, true);
+  const posts = api.calls.filter((call) => call.method === "POST");
+  assert.equal(posts.length, 2);
+  assert.equal(posts[0].body.content, "A old edit");
+  assert.equal(posts[1].body.content, "A old edit");
+  const copyName = posts[1].body.name;
+  assert.notEqual(copyName, "A (conflict 2026-01-02 030405)");
+  assert.equal(api.getNote(copyName).content, "A old edit");
+  assert.equal(sync.currentName, "B");
+  assert.equal(editor.text, "B old human B");
+  assert.equal(sync.revision, other.revision);
+  assert.equal(sync.lastSavedContent, "B old");
+  assert.equal(sync.isDirty(), true);
+
+  assert.equal(await sync.saveNow(), true);
+  assert.equal(api.getNote("B").content, "B old human B");
+  assert.equal(api.getNote(copyName).content, "A old edit");
+  assert.equal(
+    api.calls.filter(
+      (call) =>
+        call.method === "PUT" &&
+        call.url === `/api/notes/${encodeURIComponent(copyName)}`,
+    ).length,
+    0,
+  );
+  assert.equal(sync.currentName, "B");
+  assert.equal(sync.isDirty(), false);
+});
+
+test("a conflict that arrives after switching notes still rescues the old note text", async () => {
+  const api = createFakeApi();
+  const editor = new Editor("");
+  const harness = makeHarness(api, { editor });
+  const { sync } = harness;
+
+  const opened = api.seed("A", "A old");
+  const other = api.seed("B", "B old");
+  editor.setContent(opened.content);
+  sync.adoptNote(opened);
+  appendText(editor, " edit");
+  sync.noteChanged();
+
+  const putStarted = deferred();
+  const putGate = deferred();
+  let putHeld = false;
+  api.addBefore(async (call) => {
+    if (call.method === "PUT" && call.url === "/api/notes/A" && !putHeld) {
+      putHeld = true;
+      putStarted.resolve();
+      await putGate.promise;
+    }
+  });
+
+  const savePromise = sync.saveNow();
+  await putStarted.promise;
+  appendText(editor, " more");
+  sync.noteChanged();
+
+  editor.setContent(other.content);
+  sync.adoptNote(other);
+  api.setNote("A", "agent A");
+  putGate.resolve();
+
+  assert.equal(await savePromise, true);
+  const copyName = "A (conflict 2026-01-02 030405)";
+  assert.equal(api.getNote(copyName).content, "A old edit more");
+  assert.equal(api.getNote("A").content, "agent A");
+  assert.equal(editor.text, "B old");
+  assert.equal(sync.currentName, "B");
+  assert.equal(sync.revision, other.revision);
+  assert.equal(sync.lastSavedContent, "B old");
+  assert.equal(sync.isDirty(), false);
+  assert.equal(
+    harness.status,
+    `"A" changed elsewhere; your edits are in "${copyName}"`,
+  );
+});
+
+test("a 404 conflict after switching notes still rescues the old note text", async () => {
+  const api = createFakeApi();
+  const editor = new Editor("");
+  const harness = makeHarness(api, { editor });
+  const { sync } = harness;
+
+  const opened = api.seed("A", "A old");
+  const other = api.seed("B", "B old");
+  editor.setContent(opened.content);
+  sync.adoptNote(opened);
+  appendText(editor, " edit");
+  sync.noteChanged();
+
+  const putStarted = deferred();
+  const putGate = deferred();
+  let putHeld = false;
+  api.addBefore(async (call) => {
+    if (call.method === "PUT" && call.url === "/api/notes/A" && !putHeld) {
+      putHeld = true;
+      putStarted.resolve();
+      await putGate.promise;
+    }
+  });
+
+  const savePromise = sync.saveNow();
+  await putStarted.promise;
+  editor.setContent(other.content);
+  sync.adoptNote(other);
+  api.deleteNote("A");
+  putGate.resolve();
+
+  assert.equal(await savePromise, true);
+  const copyName = "A (conflict 2026-01-02 030405)";
+  assert.equal(api.getNote(copyName).content, "A old edit");
+  assert.equal(api.getNote("A"), null);
+  assert.equal(editor.text, "B old");
+  assert.equal(sync.currentName, "B");
+  assert.equal(sync.revision, other.revision);
+  assert.equal(sync.isDirty(), false);
+  assert.equal(
+    harness.status,
+    `"A" changed elsewhere; your edits are in "${copyName}"`,
+  );
+});
+
+test("saveNow waits for text typed during an in-flight save before letting the note switch", async () => {
+  const api = createFakeApi();
+  const editor = new Editor("");
+  const harness = makeHarness(api, { editor });
+  const { sync } = harness;
+
+  const opened = api.seed("A", "A old");
+  const other = api.seed("B", "B old");
+  editor.setContent(opened.content);
+  sync.adoptNote(opened);
+  appendText(editor, " one");
+  sync.noteChanged();
+
+  const put1Started = deferred();
+  const put1Gate = deferred();
+  const put2Started = deferred();
+  const put2Gate = deferred();
+  let putCount = 0;
+  api.addBefore(async (call) => {
+    if (call.method !== "PUT" || call.url !== "/api/notes/A") return;
+    putCount += 1;
+    if (putCount === 1) {
+      put1Started.resolve();
+      await put1Gate.promise;
+    } else if (putCount === 2) {
+      put2Started.resolve();
+      await put2Gate.promise;
+    }
+  });
+
+  const firstSave = sync.saveNow();
+  await put1Started.promise;
+  appendText(editor, " two");
+  sync.noteChanged();
+  const pickerSave = sync.saveNow();
+  let pickerSettled = false;
+  pickerSave.then(() => {
+    pickerSettled = true;
+  });
+  await Promise.resolve();
+  assert.equal(pickerSettled, false);
+
+  editor.setContent(other.content);
+  sync.adoptNote(other);
+  put1Gate.resolve();
+
+  const next = await Promise.race([
+    put2Started.promise.then(() => "put2"),
+    pickerSave.then(() => "picker"),
+  ]);
+  assert.equal(next, "put2");
+  put2Gate.resolve();
+  assert.equal(await pickerSave, true);
+  assert.equal(await firstSave, true);
+  assert.equal(api.getNote("A").content, "A old one two");
+  assert.equal(api.getNote("B").content, "B old");
+  assert.equal(editor.text, "B old");
+  assert.equal(sync.currentName, "B");
+  assert.equal(sync.revision, other.revision);
+  assert.equal(sync.isDirty(), false);
+});
+
+test("refresh is dropped when a save completes while the note fetch is in flight", async () => {
+  const api = createFakeApi();
+  const editor = new Editor("");
+  const harness = makeHarness(api, { editor });
+  const { sync } = harness;
+
+  const opened = api.seed("x", "old", {
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  });
+  editor.setContent(opened.content);
+  sync.adoptNote(opened);
+
+  let listServed = false;
+  api.addBefore(async (call) => {
+    if (call.method === "GET" && call.url === "/api/notes" && !listServed) {
+      listServed = true;
+      return {
+        notes: [{ name: "x", updatedAt: "2026-01-02T00:00:00.000Z" }],
+      };
+    }
+  });
+
+  const noteStarted = deferred();
+  const noteGate = deferred();
+  let noteHeld = false;
+  let staleNote = null;
+  api.addBefore(async (call) => {
+    if (call.method === "GET" && call.url === "/api/notes/x" && !noteHeld) {
+      noteHeld = true;
+      staleNote = api.getNote("x");
+      noteStarted.resolve();
+      await noteGate.promise;
+      return staleNote;
+    }
+  });
+
+  const refreshPromise = sync.refresh();
+  await noteStarted.promise;
+  appendText(editor, " human");
+  sync.noteChanged();
+  assert.equal(await sync.saveNow(), true);
+  const savedNote = api.getNote("x");
+  assert.equal(savedNote.content, "old human");
+
+  noteGate.resolve();
+  assert.equal(await refreshPromise, false);
+  assert.equal(editor.text, "old human");
+  assert.equal(sync.revision, savedNote.revision);
+  assert.equal(sync.lastSavedContent, "old human");
+  assert.equal(sync.isDirty(), false);
+});
+
+test("undo after a reload cannot restore pre-reload text or overwrite the agent change", async () => {
+  const api = createFakeApi();
+  const editor = new Editor("");
+  const harness = makeHarness(api, { editor });
+  const { sync } = harness;
+
+  const opened = api.seed("x", "old text");
+  editor.setContent(opened.content);
+  sync.adoptNote(opened);
+  appendText(editor, " one");
+  editor.handleKey("Escape");
+  sync.noteChanged();
+  assert.equal(await sync.saveNow(), true);
+  const humanNote = api.getNote("x");
+  assert.equal(humanNote.content, "old text one");
+
+  const agentNote = api.setNote("x", "agent text");
+  assert.equal(await sync.refresh(), true);
+  assert.equal(editor.text, "agent text");
+  const putsBefore = api.calls.filter((call) => call.method === "PUT").length;
+
+  editor.handleKey("u");
+  assert.equal(editor.text, "agent text");
+  assert.equal(sync.isDirty(), false);
+  assert.equal(await sync.saveNow(), true);
+  assert.equal(api.getNote("x").content, "agent text");
+  assert.equal(api.getNote("x").revision, agentNote.revision);
+  assert.equal(api.calls.filter((call) => call.method === "PUT").length, putsBefore);
+});

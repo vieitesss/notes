@@ -28,6 +28,17 @@ function restoreMode(editor, mode) {
   else if (mode === MODES.SEARCH) editor.handleKey("/");
 }
 
+function makeSession({ name, revision, updatedAt, lastSavedContent, latestText }) {
+  return {
+    name,
+    revision: revision ?? null,
+    updatedAt: updatedAt ?? null,
+    lastSavedContent,
+    latestText: latestText ?? lastSavedContent,
+    abandoned: false,
+  };
+}
+
 export function createNoteSync({
   editor,
   requestJson,
@@ -42,14 +53,12 @@ export function createNoteSync({
   clearTimer = (id) => clearTimeout(id),
   autosaveDelay = AUTOSAVE_DELAY_MS,
 }) {
-  let currentName = null;
-  let revision = null;
-  let updatedAt = null;
-  let lastSavedContent = "";
-  let saving = false;
-  let saveQueued = false;
+  let currentSession = null;
+  let saveJobs = [];
+  let runnerRunning = false;
   let saveTimer = null;
   let notice = "";
+  let epoch = 0;
 
   function clearSaveTimer() {
     if (saveTimer !== null && saveTimer !== undefined) {
@@ -67,31 +76,40 @@ export function createNoteSync({
   }
 
   function isDirty() {
-    return Boolean(currentName) && editor.text !== lastSavedContent;
+    return Boolean(currentSession) && editor.text !== currentSession.lastSavedContent;
+  }
+
+  function isSaving() {
+    return runnerRunning || saveJobs.length > 0;
   }
 
   function setFailureStatus(error) {
     if (!notice) setStatus(`save failed: ${error?.message ?? "unknown error"}`);
   }
 
-  function applySaved(name, saved, content) {
-    if (currentName !== name) return;
-    revision = saved?.revision ?? revision;
-    if (saved?.updatedAt !== undefined) updatedAt = saved.updatedAt;
-    lastSavedContent = saved?.content ?? content;
-    if (editor.text === lastSavedContent) {
-      if (!notice) setStatus("");
-    } else {
-      scheduleSave();
+  function applySaved(jobSession, saved, content) {
+    jobSession.revision = saved?.revision ?? jobSession.revision;
+    if (saved?.updatedAt !== undefined) jobSession.updatedAt = saved.updatedAt;
+    jobSession.lastSavedContent = saved?.content ?? content;
+    if (jobSession === currentSession) {
+      jobSession.latestText = editor.text;
+    }
+    epoch += 1;
+    if (jobSession === currentSession) {
+      if (editor.text === jobSession.lastSavedContent) {
+        if (!notice) setStatus("");
+      } else {
+        scheduleSave();
+      }
     }
   }
 
-  async function createConflictCopy(originalName) {
+  async function createConflictCopy(originalSession, content) {
+    const originalName = originalSession.name;
     const date = now();
     let lastError = null;
     for (let attempt = 0; attempt < MAX_CONFLICT_COPY_ATTEMPTS; attempt++) {
       const copyName = conflictCopyName(originalName, date, attempt);
-      const content = editor.text;
       try {
         const created = await requestJson("/api/notes", {
           method: "POST",
@@ -99,14 +117,22 @@ export function createNoteSync({
           body: JSON.stringify({ name: copyName, content }),
         });
         const createdName = created?.name ?? copyName;
-        currentName = createdName;
-        revision = created?.revision ?? null;
-        updatedAt = created?.updatedAt ?? null;
-        lastSavedContent = created?.content ?? content;
+        originalSession.abandoned = true;
+        epoch += 1;
         notice = `"${originalName}" changed elsewhere; your edits are in "${createdName}"`;
         setStatus(notice);
-        if (editor.text !== lastSavedContent) scheduleSave();
-        onNoteChanged();
+        if (currentSession === originalSession) {
+          const copySession = makeSession({
+            name: createdName,
+            revision: created?.revision ?? null,
+            updatedAt: created?.updatedAt ?? null,
+            lastSavedContent: created?.content ?? content,
+            latestText: editor.text,
+          });
+          currentSession = copySession;
+          if (editor.text !== copySession.lastSavedContent) scheduleSave();
+          onNoteChanged();
+        }
         return created;
       } catch (error) {
         lastError = error;
@@ -117,40 +143,43 @@ export function createNoteSync({
     throw lastError ?? new Error("Could not create conflict copy");
   }
 
-  async function saveNow() {
-    if (!currentName) return true;
-    clearSaveTimer();
-
-    if (editor.text === lastSavedContent) {
-      if (!notice) setStatus("");
+  async function runSaveJob(job) {
+    const { session: jobSession, content } = job;
+    if (jobSession.abandoned) return true;
+    if (
+      jobSession.revision !== null &&
+      jobSession.lastSavedContent === content
+    ) {
+      if (
+        jobSession === currentSession &&
+        editor.text === jobSession.lastSavedContent &&
+        !notice
+      ) {
+        setStatus("");
+      }
       return true;
     }
-    if (saving) {
-      saveQueued = true;
-      return true;
-    }
 
-    const name = currentName;
-    const content = editor.text;
-    const revisionToSend = revision;
-    saving = true;
-
+    const revisionToSend = jobSession.revision;
     try {
       const saved = await requestJson(
-        `/api/notes/${encodeURIComponent(name)}`,
+        `/api/notes/${encodeURIComponent(jobSession.name)}`,
         {
           method: "PUT",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ content, revision: revisionToSend }),
         },
       );
-      applySaved(name, saved, content);
+      applySaved(jobSession, saved, content);
       return true;
     } catch (error) {
-      if (currentName !== name) return true;
       if (error?.status === 409 || error?.status === 404) {
+        const rescueContent =
+          jobSession === currentSession
+            ? editor.text
+            : (jobSession.latestText ?? content);
         try {
-          await createConflictCopy(name);
+          await createConflictCopy(jobSession, rescueContent);
           return true;
         } catch (copyError) {
           setFailureStatus(copyError);
@@ -159,42 +188,86 @@ export function createNoteSync({
       }
       setFailureStatus(error);
       return false;
-    } finally {
-      saving = false;
-      if (saveQueued) {
-        saveQueued = false;
-        if (isDirty()) saveNow();
-      }
     }
   }
 
+  function startSaveRunner() {
+    if (runnerRunning) return;
+    runnerRunning = true;
+    (async () => {
+      while (saveJobs.length > 0) {
+        const job = saveJobs.shift();
+        let result = false;
+        try {
+          result = await runSaveJob(job);
+        } catch {
+          result = false;
+        }
+        job.resolve(result);
+      }
+      runnerRunning = false;
+    })();
+  }
+
+  function saveNow() {
+    if (!currentSession) return Promise.resolve(true);
+    clearSaveTimer();
+    const session = currentSession;
+    const content = editor.text;
+    session.latestText = content;
+
+    if (!runnerRunning && content === session.lastSavedContent) {
+      if (!notice) setStatus("");
+      return Promise.resolve(true);
+    }
+
+    let resolveJob;
+    const promise = new Promise((resolve) => {
+      resolveJob = resolve;
+    });
+    saveJobs.push({ session, content, resolve: resolveJob });
+    startSaveRunner();
+    return promise;
+  }
+
   function noteChanged() {
-    if (!currentName) return;
-    if (editor.text === lastSavedContent) return;
+    if (!currentSession) return;
+    currentSession.latestText = editor.text;
+    if (editor.text === currentSession.lastSavedContent) return;
     scheduleSave();
   }
 
   function adoptNote(note) {
     clearSaveTimer();
-    currentName = note.name;
-    revision = note.revision ?? null;
-    updatedAt = note.updatedAt ?? null;
-    lastSavedContent = editor.text;
-    saveQueued = false;
+    const content = note.content ?? editor.text;
+    currentSession = makeSession({
+      name: note.name,
+      revision: note.revision ?? null,
+      updatedAt: note.updatedAt ?? null,
+      lastSavedContent: content,
+      latestText: editor.text,
+    });
+    epoch += 1;
     notice = "";
     setStatus("");
   }
 
   function noteRenamed(renamed) {
-    currentName = renamed?.name ?? currentName;
-    if (renamed?.updatedAt !== undefined) updatedAt = renamed.updatedAt;
-    if (renamed?.revision !== undefined) revision = renamed.revision;
+    if (!currentSession) return;
+    currentSession.name = renamed?.name ?? currentSession.name;
+    if (renamed?.updatedAt !== undefined) {
+      currentSession.updatedAt = renamed.updatedAt;
+    }
+    if (renamed?.revision !== undefined) {
+      currentSession.revision = renamed.revision;
+    }
+    epoch += 1;
     notice = "";
     setStatus("");
     onNoteChanged();
   }
 
-  function applyReload(note) {
+  function applyReload(session, note) {
     const mode = editor.mode;
     const line = editor.line;
     const col = editor.col;
@@ -202,17 +275,30 @@ export function createNoteSync({
     editor.setContent(note.content ?? "");
     restoreMode(editor, mode);
     editor.setCursor(line, col);
-    lastSavedContent = editor.text;
-    if (note.revision !== undefined) revision = note.revision;
-    if (note.updatedAt !== undefined) updatedAt = note.updatedAt;
+    session.lastSavedContent = editor.text;
+    session.latestText = editor.text;
+    if (note.revision !== undefined) session.revision = note.revision;
+    if (note.updatedAt !== undefined) session.updatedAt = note.updatedAt;
+    epoch += 1;
     onReload();
     setScrollTop(scrollTop);
   }
 
   async function refresh() {
-    if (!currentName || isBlocked()) return false;
-    if (saving || editor.text !== lastSavedContent) return false;
-    const name = currentName;
+    if (!currentSession || isBlocked()) return false;
+    if (isSaving() || editor.text !== currentSession.lastSavedContent) {
+      return false;
+    }
+    const startSession = currentSession;
+    const startEpoch = epoch;
+    const name = startSession.name;
+    const isCurrent = () =>
+      currentSession === startSession &&
+      epoch === startEpoch &&
+      !isSaving() &&
+      editor.text === startSession.lastSavedContent &&
+      !isBlocked();
+
     let listed = [];
     try {
       const data = await requestJson("/api/notes");
@@ -220,52 +306,39 @@ export function createNoteSync({
     } catch {
       return false;
     }
+    if (!isCurrent()) return false;
     const entry = listed.find((note) => note?.name === name);
-    if (!entry || entry.updatedAt === updatedAt) return false;
-    if (
-      currentName !== name ||
-      saving ||
-      editor.text !== lastSavedContent ||
-      isBlocked()
-    ) {
-      return false;
-    }
+    if (!entry || entry.updatedAt === startSession.updatedAt) return false;
+
     let note;
     try {
       note = await requestJson(`/api/notes/${encodeURIComponent(name)}`);
     } catch {
       return false;
     }
-    if (
-      currentName !== name ||
-      saving ||
-      editor.text !== lastSavedContent ||
-      isBlocked()
-    ) {
-      return false;
-    }
-    applyReload(note);
+    if (!isCurrent()) return false;
+    applyReload(startSession, note);
     return true;
   }
 
   return {
     get currentName() {
-      return currentName;
+      return currentSession?.name ?? null;
     },
     get revision() {
-      return revision;
+      return currentSession?.revision ?? null;
     },
     get updatedAt() {
-      return updatedAt;
+      return currentSession?.updatedAt ?? null;
     },
     get lastSavedContent() {
-      return lastSavedContent;
+      return currentSession?.lastSavedContent ?? "";
     },
     get notice() {
       return notice;
     },
     isDirty,
-    isSaving: () => saving,
+    isSaving,
     noteChanged,
     saveNow,
     adoptNote,
