@@ -247,6 +247,15 @@ html.is-mobile .buffer::-webkit-scrollbar {
   overflow-y: auto;
 }
 
+.modal-section {
+  padding: 0.5em 0.75em 0.25em;
+  color: var(--muted);
+  font-size: 0.85em;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  user-select: none;
+}
+
 .modal-item {
   padding: 0.25em 0.75em;
   white-space: pre;
@@ -254,7 +263,8 @@ html.is-mobile .buffer::-webkit-scrollbar {
   text-overflow: ellipsis;
 }
 
-.modal-item.picker-item {
+.modal-item.picker-item,
+.modal-item.action-item {
   cursor: pointer;
 }
 

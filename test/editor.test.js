@@ -9,6 +9,7 @@ import {
   computeScrollTopForCursor,
   filterItems,
   focusMobileInput,
+  halfPageLinesForViewport,
   isMobileEnvironment,
   keyFromBeforeInput,
   keysFromInputText,
@@ -55,6 +56,39 @@ test("filterItems matches case-insensitively across strings and object fields", 
   ];
   assert.deepEqual(filterItems(shortcuts, "delete"), [shortcuts[1]]);
   assert.deepEqual(filterItems(shortcuts, "insert"), [shortcuts[0]]);
+});
+
+test("Ctrl+d and Ctrl+u move half a page and clamp at buffer edges", () => {
+  const lines = Array.from({ length: 30 }, (_, i) => `line ${i}`).join("\n");
+  const editor = new Editor(lines);
+  editor.setHalfPageLines(4);
+  press(editor, "l", "l");
+  assert.deepEqual([editor.line, editor.col], [0, 2]);
+
+  press(editor, "Ctrl+d");
+  assert.deepEqual([editor.line, editor.col], [4, 2]);
+  press(editor, "Ctrl+d");
+  assert.deepEqual([editor.line, editor.col], [8, 2]);
+  press(editor, "Ctrl+u");
+  assert.deepEqual([editor.line, editor.col], [4, 2]);
+
+  press(editor, "Ctrl+u", "Ctrl+u");
+  assert.deepEqual([editor.line, editor.col], [0, 2]);
+  press(editor, "G", "Ctrl+d");
+  assert.equal(editor.line, 29);
+  press(editor, "gg", "Ctrl+u");
+  assert.equal(editor.line, 0);
+
+  editor.setHalfPageLines(0);
+  assert.equal(editor.halfPageLines, 1);
+});
+
+test("halfPageLinesForViewport returns half the visible rows with a floor of one", () => {
+  assert.equal(halfPageLinesForViewport(440, 22), 10);
+  assert.equal(halfPageLinesForViewport(23, 22), 1);
+  assert.equal(halfPageLinesForViewport(0, 22), 1);
+  assert.equal(halfPageLinesForViewport(100, 0), 1);
+  assert.equal(halfPageLinesForViewport(NaN, 22), 1);
 });
 
 test("normal mode moves with h j k l and arrow keys", () => {

@@ -10,6 +10,7 @@ import {
   keyFromBeforeInput,
   keysFromInputText,
   nodeOffsetToColumn,
+  halfPageLinesForViewport,
   relativeLineNumbers,
   truncateMiddle,
 } from "./editor.js";
@@ -24,12 +25,16 @@ const SHORTCUTS = [
   { keys: "C S", description: "change to end of line, change whole line" },
   { keys: "x dd u", description: "delete character, delete line, undo" },
   { keys: "Ctrl+w", description: "delete previous word (insert)" },
+  { keys: "Ctrl+u Ctrl+d", description: "scroll half page up or down" },
   { keys: "/ Enter n N", description: "search, confirm, next match, previous match" },
-  { keys: "Space Ctrl+p", description: "open note picker" },
-  { keys: "R", description: "rename current note" },
-  { keys: "T", description: "toggle light/dark theme" },
-  { keys: "?", description: "open shortcuts" },
-  { keys: "Ctrl+s", description: "save note now" },
+  { keys: "?", description: "open shortcuts and actions" },
+];
+
+const SHORTCUT_ACTIONS = [
+  { action: ACTIONS.SAVE, keys: "Ctrl+s", description: "save note now" },
+  { action: ACTIONS.OPEN_PICKER, keys: "Space Ctrl+p", description: "open notes or create a note" },
+  { action: ACTIONS.RENAME_NOTE, keys: "R", description: "rename current note" },
+  { action: "toggle-theme", keys: "T", description: "toggle light/dark theme" },
 ];
 
 const HANDLED_NAMED_KEYS = new Set([
@@ -228,7 +233,6 @@ function getCursorRect() {
 }
 
 function scrollCursorIntoView() {
-  if (!editor.insertOnly) return;
   const cursorRect = getCursorRect();
   if (!cursorRect) return;
   const containerRect = bufferEl.getBoundingClientRect();
@@ -240,6 +244,24 @@ function scrollCursorIntoView() {
   if (nextScrollTop !== bufferEl.scrollTop) {
     bufferEl.scrollTop = nextScrollTop;
   }
+}
+
+function viewportLineHeight() {
+  return parseFloat(getComputedStyle(document.body).lineHeight) || 22;
+}
+
+function viewportHalfPageLines() {
+  const availableHeight =
+    bufferEl.clientHeight || Math.max(0, window.innerHeight - 120);
+  return halfPageLinesForViewport(availableHeight, viewportLineHeight());
+}
+
+function scrollHalfPage(direction) {
+  const lineHeight = viewportLineHeight();
+  const maxScrollTop = Math.max(0, bufferEl.scrollHeight - bufferEl.clientHeight);
+  const next = bufferEl.scrollTop + direction * editor.halfPageLines * lineHeight;
+  bufferEl.scrollTop = Math.min(Math.max(0, next), maxScrollTop);
+  scrollCursorIntoView();
 }
 
 function syncMobileInputPosition() {
@@ -447,6 +469,8 @@ function markChanged() {
 function handleEditorKey(key) {
   const previousMode = editor.mode;
   const previousText = editor.text;
+  const halfPage = key === "Ctrl+d" || key === "Ctrl+u";
+  if (halfPage) editor.setHalfPageLines(viewportHalfPageLines());
   const action = editor.handleKey(key);
   const textChanged = editor.text !== previousText;
 
@@ -454,6 +478,10 @@ function handleEditorKey(key) {
 
   if (textChanged) markChanged();
   render();
+
+  if (halfPage && previousMode === MODES.NORMAL) {
+    scrollHalfPage(key === "Ctrl+d" ? 1 : -1);
+  }
 
   if (previousMode === MODES.INSERT && editor.mode === MODES.NORMAL) {
     saveNow();
@@ -471,6 +499,8 @@ function keyFromEvent(event) {
     if (lower === "p") return "Ctrl+p";
     if (lower === "s") return "Ctrl+s";
     if (lower === "w" && event.ctrlKey && !event.metaKey) return "Ctrl+w";
+    if (lower === "u" && event.ctrlKey && !event.metaKey) return "Ctrl+u";
+    if (lower === "d" && event.ctrlKey && !event.metaKey) return "Ctrl+d";
     return null;
   }
   if (event.altKey) return null;
@@ -478,7 +508,15 @@ function keyFromEvent(event) {
 }
 
 function isEditorKey(key) {
-  if (key === "Ctrl+p" || key === "Ctrl+s" || key === "Ctrl+w") return true;
+  if (
+    key === "Ctrl+p" ||
+    key === "Ctrl+s" ||
+    key === "Ctrl+w" ||
+    key === "Ctrl+u" ||
+    key === "Ctrl+d"
+  ) {
+    return true;
+  }
   return key.length === 1 || HANDLED_NAMED_KEYS.has(key);
 }
 
@@ -502,10 +540,18 @@ function closeModal() {
 function buildModalItems() {
   if (!modal) return [];
   if (modal.kind === "shortcuts") {
-    return filterItems(SHORTCUTS, modal.query).map((item) => ({
-      type: "shortcut",
+    const actions = filterItems(SHORTCUT_ACTIONS, modal.query).map((item) => ({
+      type: "action",
+      action: item.action,
+      section: "Actions",
       label: `${item.keys.padEnd(20)} ${item.description}`,
     }));
+    const shortcuts = filterItems(SHORTCUTS, modal.query).map((item) => ({
+      type: "shortcut",
+      section: "Shortcuts",
+      label: `${item.keys.padEnd(20)} ${item.description}`,
+    }));
+    return [...actions, ...shortcuts];
   }
 
   const names = modal.notes.map((note) => note.name);
@@ -535,11 +581,22 @@ function renderModal() {
   }
 
   const fragment = document.createDocumentFragment();
+  let lastSection = null;
   items.forEach((item, index) => {
+    if (item.section && item.section !== lastSection) {
+      const sectionEl = document.createElement("li");
+      sectionEl.className = "modal-section";
+      sectionEl.textContent = item.section;
+      fragment.appendChild(sectionEl);
+      lastSection = item.section;
+    }
     const itemEl = document.createElement("li");
     itemEl.className = "modal-item";
     if (item.type === "note" || item.type === "create") {
       itemEl.classList.add("picker-item");
+    }
+    if (item.type === "action") {
+      itemEl.classList.add("action-item");
     }
     if (index === modal.highlighted) itemEl.classList.add("highlighted");
     itemEl.textContent = item.label;
@@ -556,7 +613,7 @@ function renderModal() {
     emptyEl.textContent =
       modal.kind === "picker"
         ? "No notes yet - type a name to create one"
-        : "No matching shortcuts";
+        : "No matching actions or shortcuts";
     fragment.appendChild(emptyEl);
   }
 
@@ -573,6 +630,18 @@ async function activateModalItem(
   } else if (item.type === "create") {
     const created = await createNote(item.name);
     if (created) closeModal();
+  } else if (item.type === "action") {
+    const action = item.action;
+    closeModal();
+    if (action === "toggle-theme") {
+      toggleTheme();
+    } else if (action === ACTIONS.SAVE) {
+      await saveNow();
+    } else if (action === ACTIONS.OPEN_PICKER) {
+      await openPicker();
+    } else if (action === ACTIONS.RENAME_NOTE) {
+      await renameCurrentNote();
+    }
   }
 }
 
@@ -643,7 +712,7 @@ async function openPicker() {
 function openShortcuts() {
   openModal({
     kind: "shortcuts",
-    placeholder: "Search shortcuts...",
+    placeholder: "Search actions and shortcuts...",
   });
 }
 

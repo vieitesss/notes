@@ -60,6 +60,14 @@ export function computeScrollTopForCursor(scrollTop, containerRect, cursorRect) 
   return scrollTop;
 }
 
+export function halfPageLinesForViewport(viewportHeight, lineHeight) {
+  const height = Number(viewportHeight);
+  const rowHeight = Number(lineHeight);
+  if (!Number.isFinite(height) || !Number.isFinite(rowHeight)) return 1;
+  if (height <= 0 || rowHeight <= 0) return 1;
+  return Math.max(1, Math.floor(height / rowHeight / 2));
+}
+
 export function computeMobileInputPosition(cursorRect, viewportRect) {
   const minTop = viewportRect?.top ?? 0;
   const minLeft = viewportRect?.left ?? 0;
@@ -196,11 +204,21 @@ export class Editor {
     this._lastSearch = "";
     this._searchOrigin = null;
     this._insertDirty = false;
+    this._halfPageLines = 10;
     this.setContent(text);
   }
 
   get insertOnly() {
     return this._insertOnly;
+  }
+
+  get halfPageLines() {
+    return this._halfPageLines;
+  }
+
+  setHalfPageLines(lines) {
+    const value = Math.floor(Number(lines));
+    this._halfPageLines = Number.isFinite(value) && value > 0 ? value : 1;
   }
 
   setInsertOnly(enabled) {
@@ -373,6 +391,12 @@ export class Editor {
       case "u":
         this._undo();
         return null;
+      case "Ctrl+d":
+        this._moveHalfPage(1);
+        return null;
+      case "Ctrl+u":
+        this._moveHalfPage(-1);
+        return null;
       case "/":
         this._enterSearch();
         return null;
@@ -496,6 +520,10 @@ export class Editor {
     this._line = Math.min(Math.max(0, this._line + delta), this._lines.length - 1);
     this._col = Math.min(this._wantedCol, this._maxColForCurrentMode(this._line));
     this._keepWantedCol = true;
+  }
+
+  _moveHalfPage(direction) {
+    this._moveVertical(direction * this._halfPageLines);
   }
 
   _toOffset(line, col) {
