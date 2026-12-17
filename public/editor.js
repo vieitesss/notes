@@ -155,6 +155,14 @@ export function relativeLineNumbers(lineCount, cursorLine) {
   );
 }
 
+export function formatPosition(line, col, lineCount) {
+  const total = Math.max(1, Math.floor(Number(lineCount) || 0));
+  const index = Math.min(Math.max(0, Math.floor(Number(line) || 0)), total - 1);
+  const column = Math.max(0, Math.floor(Number(col) || 0));
+  const percent = total === 1 ? 100 : Math.round((index / (total - 1)) * 100);
+  return `${index + 1}:${column + 1} ${percent}%`;
+}
+
 export function truncateMiddle(text, maxChars) {
   const value = String(text ?? "");
   if (!Number.isFinite(maxChars)) return "";

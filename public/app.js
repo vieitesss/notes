@@ -6,6 +6,7 @@ import {
   computeScrollTopForCursor,
   filterItems,
   focusMobileInput,
+  formatPosition,
   isMobileEnvironment,
   keyFromBeforeInput,
   keysFromInputText,
@@ -55,6 +56,7 @@ const modeIndicatorEl = document.getElementById("mode-indicator");
 const searchIndicatorEl = document.getElementById("search-indicator");
 const saveStatusEl = document.getElementById("save-status");
 const positionIndicatorEl = document.getElementById("position-indicator");
+const statuslineEl = document.querySelector(".statusline");
 const shortcutsButtonEl = document.getElementById("shortcuts-button");
 const overlayEl = document.getElementById("modal-overlay");
 const modalEl = document.getElementById("modal");
@@ -163,7 +165,11 @@ function renderStatus() {
   modeIndicatorEl.textContent = `--${editor.mode}--`;
   searchIndicatorEl.textContent =
     editor.mode === MODES.SEARCH ? `/${editor.searchQuery}` : "";
-  positionIndicatorEl.textContent = `${editor.line + 1}:${editor.col + 1}`;
+  positionIndicatorEl.textContent = formatPosition(
+    editor.line,
+    editor.col,
+    editor.lines.length,
+  );
   if (saveStatusEl.textContent !== saveStatus) {
     saveStatusEl.textContent = saveStatus;
   }
@@ -203,16 +209,42 @@ function renderLine(lineText, isCurrent) {
 
 function syncVisualViewport() {
   const root = document.documentElement;
-  if (!editor.insertOnly) {
-    root.style.removeProperty("--viewport-height");
-    root.style.removeProperty("--viewport-top");
-    return;
-  }
   const vv = window.visualViewport;
   const height = vv ? vv.height : window.innerHeight;
   const top = vv ? vv.offsetTop : 0;
+  const bottom = Math.max(0, window.innerHeight - (top + height));
   root.style.setProperty("--viewport-height", `${height}px`);
   root.style.setProperty("--viewport-top", `${top}px`);
+  root.style.setProperty("--viewport-bottom", `${bottom}px`);
+}
+
+function syncChromeOffsets() {
+  const root = document.documentElement;
+  root.style.setProperty("--title-height", `${titleEl.offsetHeight}px`);
+  root.style.setProperty("--status-height", `${statuslineEl.offsetHeight}px`);
+}
+
+function scrollRoot() {
+  return document.scrollingElement || document.documentElement;
+}
+
+function getScrollTop() {
+  return scrollRoot().scrollTop;
+}
+
+function setScrollTop(value) {
+  scrollRoot().scrollTop = value;
+}
+
+function maxScrollTop() {
+  return Math.max(0, scrollRoot().scrollHeight - window.innerHeight);
+}
+
+function visibleEditorRect() {
+  return {
+    top: titleEl.getBoundingClientRect().bottom,
+    bottom: statuslineEl.getBoundingClientRect().top,
+  };
 }
 
 function getCursorRect() {
@@ -236,14 +268,14 @@ function getCursorRect() {
 function scrollCursorIntoView() {
   const cursorRect = getCursorRect();
   if (!cursorRect) return;
-  const containerRect = bufferEl.getBoundingClientRect();
+  const current = getScrollTop();
   const nextScrollTop = computeScrollTopForCursor(
-    bufferEl.scrollTop,
-    containerRect,
+    current,
+    visibleEditorRect(),
     cursorRect,
   );
-  if (nextScrollTop !== bufferEl.scrollTop) {
-    bufferEl.scrollTop = nextScrollTop;
+  if (nextScrollTop !== current) {
+    setScrollTop(nextScrollTop);
   }
 }
 
@@ -251,18 +283,23 @@ function viewportLineHeight() {
   return parseFloat(getComputedStyle(document.body).lineHeight) || 22;
 }
 
+function availableEditorHeight() {
+  const rect = visibleEditorRect();
+  return Math.max(0, rect.bottom - rect.top);
+}
+
 function viewportHalfPageLines() {
-  const availableHeight =
-    bufferEl.clientHeight || Math.max(0, window.innerHeight - 120);
-  return halfPageLinesForViewport(availableHeight, viewportLineHeight());
+  return halfPageLinesForViewport(
+    availableEditorHeight(),
+    viewportLineHeight(),
+  );
 }
 
 function scrollHalfPage(direction, count = 1) {
   const lineHeight = viewportLineHeight();
-  const maxScrollTop = Math.max(0, bufferEl.scrollHeight - bufferEl.clientHeight);
   const next =
-    bufferEl.scrollTop + direction * count * editor.halfPageLines * lineHeight;
-  bufferEl.scrollTop = Math.min(Math.max(0, next), maxScrollTop);
+    getScrollTop() + direction * count * editor.halfPageLines * lineHeight;
+  setScrollTop(Math.min(Math.max(0, next), maxScrollTop()));
   scrollCursorIntoView();
 }
 
@@ -368,6 +405,7 @@ function renderBufferRow(gutterText, lineEl, isCurrent, lineIndex = null) {
 function render() {
   updateTitle();
   renderStatus();
+  syncChromeOffsets();
 
   const lines = editor.lines;
   const numbers = relativeLineNumbers(lines.length, editor.line);
@@ -385,12 +423,11 @@ function render() {
     );
   }
 
-  const scrollTop = bufferEl.scrollTop;
+  const scrollTop = getScrollTop();
   bufferEl.replaceChildren(fragment);
 
-  const lineHeight = parseFloat(getComputedStyle(document.body).lineHeight) || 22;
-  const availableHeight =
-    bufferEl.clientHeight || Math.max(0, window.innerHeight - 120);
+  const lineHeight = viewportLineHeight();
+  const availableHeight = availableEditorHeight();
   const usedHeight =
     bufferEl.lastElementChild.getBoundingClientRect().bottom -
     bufferEl.firstElementChild.getBoundingClientRect().top;
@@ -403,11 +440,9 @@ function render() {
     emptyLine.className = "line";
     bufferEl.appendChild(renderBufferRow("~", emptyLine, false));
   }
-  bufferEl.scrollTop = scrollTop;
-  if (editor.insertOnly) {
-    scrollCursorIntoView();
-    syncMobileInputPosition();
-  }
+  setScrollTop(scrollTop);
+  scrollCursorIntoView();
+  syncMobileInputPosition();
 }
 
 function scheduleSave() {
@@ -835,14 +870,15 @@ window.addEventListener("resize", () => {
 
 if (window.visualViewport) {
   const handleViewportChange = () => {
-    if (!editor.insertOnly) return;
     syncVisualViewport();
+    syncMobileInputPosition();
+  };
+  window.visualViewport.addEventListener("resize", () => {
+    handleViewportChange();
     if (document.activeElement === mobileInputEl) {
       scrollCursorIntoView();
     }
-    syncMobileInputPosition();
-  };
-  window.visualViewport.addEventListener("resize", handleViewportChange);
+  });
   window.visualViewport.addEventListener("scroll", handleViewportChange);
 }
 

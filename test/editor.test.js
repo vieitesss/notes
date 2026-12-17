@@ -9,6 +9,7 @@ import {
   computeScrollTopForCursor,
   filterItems,
   focusMobileInput,
+  formatPosition,
   halfPageLinesForViewport,
   isMobileEnvironment,
   keyFromBeforeInput,
@@ -704,6 +705,14 @@ test("computeScrollTopForCursor preserves scroll when cursor is visible and scro
   // Missing rects: preserve scrollTop
   assert.equal(computeScrollTopForCursor(123, container, null), 123);
   assert.equal(computeScrollTopForCursor(123, null, { top: 0, bottom: 20 }), 123);
+});
+
+test("formatPosition shows line, column and file percentage", () => {
+  assert.equal(formatPosition(0, 0, 1), "1:1 100%");
+  assert.equal(formatPosition(0, 0, 101), "1:1 0%");
+  assert.equal(formatPosition(50, 4, 101), "51:5 50%");
+  assert.equal(formatPosition(100, 0, 101), "101:1 100%");
+  assert.equal(formatPosition(99, 0, 10), "10:1 100%");
 });
 
 test("computeMobileInputPosition tracks cursor and clamps within the visual viewport", () => {
