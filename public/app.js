@@ -216,20 +216,23 @@ function render() {
     );
   }
 
+  bufferEl.replaceChildren(fragment);
+
   const lineHeight = parseFloat(getComputedStyle(document.body).lineHeight) || 22;
   const availableHeight =
     bufferEl.clientHeight || Math.max(0, window.innerHeight - 120);
+  const usedHeight =
+    bufferEl.lastElementChild.getBoundingClientRect().bottom -
+    bufferEl.firstElementChild.getBoundingClientRect().top;
   const fillerCount = Math.max(
     0,
-    Math.floor(availableHeight / lineHeight) - lines.length,
+    Math.floor((availableHeight - usedHeight) / lineHeight),
   );
   for (let index = 0; index < fillerCount; index++) {
     const emptyLine = document.createElement("span");
     emptyLine.className = "line";
-    fragment.appendChild(renderBufferRow("~", emptyLine, false));
+    bufferEl.appendChild(renderBufferRow("~", emptyLine, false));
   }
-
-  bufferEl.replaceChildren(fragment);
 }
 
 function scheduleSave() {
