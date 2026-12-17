@@ -22,10 +22,12 @@ export function relativeLineNumbers(lineCount, cursorLine) {
 
 export function truncateMiddle(text, maxChars) {
   const value = String(text ?? "");
-  if (maxChars <= 0) return "";
-  if (value.length <= maxChars) return value;
-  if (maxChars <= 3) return value.slice(0, maxChars);
-  const keep = maxChars - 3;
+  if (!Number.isFinite(maxChars)) return "";
+  const limit = Math.floor(maxChars);
+  if (limit <= 0) return "";
+  if (value.length <= limit) return value;
+  if (limit <= 3) return value.slice(0, limit);
+  const keep = limit - 3;
   const left = Math.ceil(keep / 2);
   const right = keep - left;
   return value.slice(0, left) + "..." + (right > 0 ? value.slice(-right) : "");
@@ -228,6 +230,7 @@ export class Editor {
 
   _handleInsert(key) {
     if (key === "Escape") {
+      if (!this._insertDirty) this._undoStack.pop();
       if (this._insertDirty && this._col > 0) this._col -= 1;
       this._col = Math.min(this._col, this._maxNormalCol(this._line));
       this._mode = MODES.NORMAL;
@@ -413,6 +416,7 @@ export class Editor {
     this._line += 1;
     this._col = 0;
     this._enterInsertMode();
+    this._insertDirty = true;
   }
 
   _openLineAbove() {
@@ -420,6 +424,7 @@ export class Editor {
     this._lines.splice(this._line, 0, "");
     this._col = 0;
     this._enterInsertMode();
+    this._insertDirty = true;
   }
 
   _insertText(char) {
