@@ -2,6 +2,7 @@ export const MODES = Object.freeze({
   NORMAL: "NORMAL",
   INSERT: "INSERT",
   SEARCH: "SEARCH",
+  COMMAND: "COMMAND",
 });
 
 export const ACTIONS = Object.freeze({
@@ -12,6 +13,21 @@ export const ACTIONS = Object.freeze({
   SAVE: "save",
   CENTER_LINE: "center-line",
 });
+
+export const COMMANDS = Object.freeze(["w", "delete", "help"]);
+
+export function completeCommand(input) {
+  const query = String(input ?? "");
+  if (!query) return query;
+  const matches = COMMANDS.filter((command) => command.startsWith(query));
+  if (matches.length === 0) return query;
+  if (matches.length === 1) return matches[0];
+  let prefix = matches[0];
+  for (const match of matches.slice(1)) {
+    while (!match.startsWith(prefix)) prefix = prefix.slice(0, -1);
+  }
+  return prefix;
+}
 
 export const MOBILE_BREAKPOINT = 768;
 
@@ -339,6 +355,7 @@ export class Editor {
     this._searchQuery = "";
     this._lastSearch = "";
     this._searchOrigin = null;
+    this._commandQuery = "";
     this._insertDirty = false;
     this._halfPageLines = 10;
     this.setContent(text);
@@ -364,6 +381,7 @@ export class Editor {
       this._count = "";
       this._searchQuery = "";
       this._searchOrigin = null;
+      this._commandQuery = "";
       this._insertDirty = false;
       this._mode = MODES.INSERT;
     }
@@ -400,6 +418,10 @@ export class Editor {
     return this._searchQuery;
   }
 
+  get commandQuery() {
+    return this._commandQuery;
+  }
+
   get lastSearch() {
     return this._lastSearch;
   }
@@ -421,6 +443,7 @@ export class Editor {
     this._searchQuery = "";
     this._lastSearch = "";
     this._searchOrigin = null;
+    this._commandQuery = "";
     this._insertDirty = false;
   }
 
@@ -447,6 +470,7 @@ export class Editor {
   _dispatchKey(key) {
     if (this._mode === MODES.INSERT) return this._handleInsert(key);
     if (this._mode === MODES.SEARCH) return this._handleSearch(key);
+    if (this._mode === MODES.COMMAND) return this._handleCommand(key);
     return this._handleNormal(key);
   }
 
@@ -612,8 +636,9 @@ export class Editor {
         return ACTIONS.OPEN_PICKER;
       case "R":
         return ACTIONS.RENAME_NOTE;
-      case "Delete":
-        return ACTIONS.DELETE_NOTE;
+      case ":":
+        this._enterCommand();
+        return null;
       case "?":
         return ACTIONS.OPEN_SHORTCUTS;
       default:
@@ -661,6 +686,43 @@ export class Editor {
     }
     if (typeof key === "string" && key.length === 1) {
       this._insertText(key);
+    }
+    return null;
+  }
+
+  _handleCommand(key) {
+    if (key === "Escape") {
+      this._commandQuery = "";
+      this._mode = MODES.NORMAL;
+      return null;
+    }
+    if (key === "Enter") {
+      const command = this._commandQuery.trim();
+      this._commandQuery = "";
+      this._mode = MODES.NORMAL;
+      if (command === "w") return ACTIONS.SAVE;
+      if (command === "delete") return ACTIONS.DELETE_NOTE;
+      if (command === "help") return ACTIONS.OPEN_SHORTCUTS;
+      return null;
+    }
+    if (key === "Backspace") {
+      if (this._commandQuery.length > 0) {
+        this._commandQuery = this._commandQuery.slice(0, -1);
+      } else {
+        this._mode = MODES.NORMAL;
+      }
+      return null;
+    }
+    if (key === "Ctrl+w" || key === "Ctrl+Backspace") {
+      this._commandQuery = deleteWordBackward(this._commandQuery).text;
+      return null;
+    }
+    if (key === "Tab") {
+      this._commandQuery = completeCommand(this._commandQuery);
+      return null;
+    }
+    if (typeof key === "string" && key.length === 1) {
+      this._commandQuery += key;
     }
     return null;
   }
@@ -999,6 +1061,13 @@ export class Editor {
     this._pending = "";
     this._count = "";
     this._mode = MODES.SEARCH;
+  }
+
+  _enterCommand() {
+    this._commandQuery = "";
+    this._pending = "";
+    this._count = "";
+    this._mode = MODES.COMMAND;
   }
 
   _searchMatches(query) {

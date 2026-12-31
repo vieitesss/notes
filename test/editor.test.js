@@ -420,15 +420,76 @@ test("normal mode app actions are returned without mutating mode", () => {
   assert.equal(editor.text, "abc");
 });
 
-test("Delete in normal mode returns DELETE_NOTE without mutating text", () => {
+test("colon commands run after Enter and return to normal mode", () => {
+  const save = new Editor("abc");
+  press(save, ":");
+  assert.equal(save.mode, MODES.COMMAND);
+  assert.equal(save.commandQuery, "");
+  press(save, "w");
+  assert.equal(save.commandQuery, "w");
+  assert.equal(press(save, "Enter"), ACTIONS.SAVE);
+  assert.equal(save.mode, MODES.NORMAL);
+  assert.equal(save.commandQuery, "");
+  assert.equal(save.text, "abc");
+
+  const del = new Editor("abc");
+  assert.equal(press(del, ":", ..."delete", "Enter"), ACTIONS.DELETE_NOTE);
+  assert.equal(del.mode, MODES.NORMAL);
+
+  const help = new Editor("abc");
+  assert.equal(press(help, ":", ..."help", "Enter"), ACTIONS.OPEN_SHORTCUTS);
+  assert.equal(help.mode, MODES.NORMAL);
+
+  const unknown = new Editor("abc");
+  assert.equal(press(unknown, ":", ..."nope", "Enter"), null);
+  assert.equal(unknown.mode, MODES.NORMAL);
+  assert.equal(unknown.text, "abc");
+});
+
+test("command mode edits the query with Backspace and cancels with Escape", () => {
   const editor = new Editor("abc");
-  assert.equal(press(editor, "Delete"), ACTIONS.DELETE_NOTE);
+  press(editor, ":", ..."delet", "Backspace");
+  assert.equal(editor.commandQuery, "dele");
+  press(editor, "Backspace", "Backspace", "Backspace", "Backspace");
+  assert.equal(editor.commandQuery, "");
+  press(editor, "Backspace");
+  assert.equal(editor.mode, MODES.NORMAL);
+
+  press(editor, ":", ..."delete", "Escape");
+  assert.equal(editor.mode, MODES.NORMAL);
+  assert.equal(editor.commandQuery, "");
+  assert.equal(editor.text, "abc");
+});
+
+test("Tab autocompletes colon commands in command mode", () => {
+  const del = new Editor("abc");
+  press(del, ":", "d", "e", "l", "Tab");
+  assert.equal(del.mode, MODES.COMMAND);
+  assert.equal(del.commandQuery, "delete");
+  assert.equal(press(del, "Enter"), ACTIONS.DELETE_NOTE);
+
+  const help = new Editor("abc");
+  press(help, ":", "h", "Tab");
+  assert.equal(help.commandQuery, "help");
+  assert.equal(press(help, "Enter"), ACTIONS.OPEN_SHORTCUTS);
+
+  const unknown = new Editor("abc");
+  press(unknown, ":", "z", "Tab");
+  assert.equal(unknown.commandQuery, "z");
+  assert.equal(press(unknown, "Enter"), null);
+  assert.equal(unknown.mode, MODES.NORMAL);
+});
+
+test("Delete key does nothing and colon is plain text in insert mode", () => {
+  const editor = new Editor("abc");
+  assert.equal(press(editor, "Delete"), null);
   assert.equal(editor.mode, MODES.NORMAL);
   assert.equal(editor.text, "abc");
 
   const insert = new Editor("ab");
-  assert.equal(press(insert, "a", "Delete"), null);
-  assert.equal(insert.text, "ab");
+  press(insert, "a", ":", "Delete");
+  assert.equal(insert.mode, MODES.INSERT);
+  assert.equal(insert.text, "a:b");
 });
 
 test("app action keys are plain text in insert and search modes", () => {

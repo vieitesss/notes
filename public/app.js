@@ -42,6 +42,9 @@ const SHORTCUTS = [
   { keys: "Ctrl+w Ctrl+Backspace", description: "delete previous word (insert)" },
   { keys: "Ctrl+u Ctrl+d", description: "scroll half page up or down" },
   { keys: "/ Enter n N", description: "search, confirm, next match, previous match" },
+  { keys: ":w :delete :help", description: "save, delete note, show shortcuts" },
+  { keys: "Tab", description: "autocomplete command (command mode)" },
+  { keys: "Ctrl+x", description: "delete highlighted note (picker)" },
   { keys: "?", description: "open shortcuts and actions" },
 ];
 
@@ -49,11 +52,7 @@ const SHORTCUT_ACTIONS = [
   { action: ACTIONS.SAVE, keys: "Ctrl+s", description: "save note now" },
   { action: ACTIONS.OPEN_PICKER, keys: "Space Ctrl+p", description: "open notes or create a note" },
   { action: ACTIONS.RENAME_NOTE, keys: "R", description: "rename current note" },
-  {
-    action: ACTIONS.DELETE_NOTE,
-    keys: "Delete",
-    description: "delete note (picker: highlighted note)",
-  },
+  { action: ACTIONS.DELETE_NOTE, keys: ":delete", description: "delete current note" },
   { action: "toggle-theme", keys: "T", description: "toggle light/dark theme" },
 ];
 
@@ -90,7 +89,6 @@ const HANDLED_NAMED_KEYS = new Set([
   "Escape",
   "Enter",
   "Backspace",
-  "Delete",
   "ArrowLeft",
   "ArrowRight",
   "ArrowUp",
@@ -110,6 +108,7 @@ const overlayEl = document.getElementById("modal-overlay");
 const modalEl = document.getElementById("modal");
 const modalSearchEl = document.getElementById("modal-search");
 const modalListEl = document.getElementById("modal-list");
+const modalHintEl = document.getElementById("modal-hint");
 const modalManualEl = document.getElementById("modal-copy-manual");
 const copyManualTextEl = document.getElementById("copy-manual-text");
 const copyManualCloseEl = document.getElementById("copy-manual-close");
@@ -241,8 +240,13 @@ function updateTitle() {
 
 function renderStatus() {
   modeIndicatorEl.textContent = `--${editor.mode}--`;
-  searchIndicatorEl.textContent =
-    editor.mode === MODES.SEARCH ? `/${editor.searchQuery}` : "";
+  if (editor.mode === MODES.SEARCH) {
+    searchIndicatorEl.textContent = `/${editor.searchQuery}`;
+  } else if (editor.mode === MODES.COMMAND) {
+    searchIndicatorEl.textContent = `:${editor.commandQuery}`;
+  } else {
+    searchIndicatorEl.textContent = "";
+  }
   positionIndicatorEl.textContent = formatPosition(
     editor.line,
     editor.col,
@@ -621,6 +625,8 @@ function openModal({ kind, notes = [], placeholder }) {
   modalSearchEl.hidden = kind === "copy";
   modalManualEl.hidden = true;
   modalListEl.hidden = false;
+  modalHintEl.hidden = true;
+  modalHintEl.textContent = "";
   overlayEl.hidden = false;
   modalEl.setAttribute("aria-label", modalAriaLabel(kind));
   renderModal();
@@ -633,6 +639,8 @@ function closeModal() {
   modalListEl.replaceChildren();
   modalListEl.hidden = false;
   modalManualEl.hidden = true;
+  modalHintEl.hidden = true;
+  modalHintEl.textContent = "";
   modalSearchEl.hidden = false;
   modalSearchEl.blur();
   copyManualTextEl.value = "";
@@ -690,6 +698,8 @@ function renderModal() {
   modalSearchEl.hidden = modal.kind === "copy";
   modalListEl.hidden = false;
   modalManualEl.hidden = true;
+  modalHintEl.hidden = modal.kind !== "picker";
+  modalHintEl.textContent = modal.kind === "picker" ? "Ctrl+x delete highlighted note" : "";
 
   const items = buildModalItems();
   modal.items = items;
@@ -769,6 +779,8 @@ function renderCopyManual() {
   overlayEl.hidden = false;
   modalSearchEl.hidden = true;
   modalListEl.hidden = true;
+  modalHintEl.hidden = true;
+  modalHintEl.textContent = "";
   modalManualEl.hidden = false;
   copyManualTextEl.value = modal.manualText;
   copyManualTextEl.focus({ preventScroll: true });
@@ -1036,12 +1048,16 @@ document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
       event.preventDefault();
       closeModal();
-    } else if (event.key === "Delete" && modal.kind === "picker") {
+    } else if (
+      modal.kind === "picker" &&
+      event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey &&
+      event.key.toLowerCase() === "x"
+    ) {
+      event.preventDefault();
       const item = modal.items[modal.highlighted];
-      if (item?.type === "note") {
-        event.preventDefault();
-        deleteNoteFromPicker(item.name);
-      }
+      if (item?.type === "note") deleteNoteFromPicker(item.name);
     } else if (
       modal.kind !== "copy" &&
       event.ctrlKey &&
@@ -1074,6 +1090,12 @@ document.addEventListener("keydown", (event) => {
   }
 
   const key = keyFromEvent(event);
+  if (key === "Tab") {
+    if (editor.mode !== MODES.COMMAND) return;
+    event.preventDefault();
+    handleEditorKey(key);
+    return;
+  }
   if (key === null || !isEditorKey(key)) return;
   event.preventDefault();
   handleEditorKey(key);

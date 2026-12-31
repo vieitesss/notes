@@ -279,6 +279,18 @@ body {
   overflow-y: auto;
 }
 
+.modal-hint {
+  padding: 0.35em 0.75em;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 0.85em;
+  user-select: none;
+}
+
+.modal-hint[hidden] {
+  display: none;
+}
+
 .modal-section {
   padding: 0.5em 0.75em 0.25em;
   color: var(--muted);
