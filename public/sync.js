@@ -201,6 +201,7 @@ export function createNoteSync({
         applySaved(jobSession, saved, content);
         if (jobSession !== currentSession) return true;
       } catch (error) {
+        if (jobSession.abandoned && !jobSession.replacement) return true;
         if (error?.status === 409 || error?.status === 404) {
           if (conflictRounds >= MAX_CONFLICT_COPY_ROUNDS) {
             setFailureStatus(error);
@@ -286,6 +287,18 @@ export function createNoteSync({
       lastSavedContent: content,
       latestText: editor.text,
     });
+    epoch += 1;
+    notice = "";
+    setStatus("");
+  }
+
+  function forgetNote() {
+    clearSaveTimer();
+    if (currentSession) {
+      currentSession.abandoned = true;
+      currentSession.replacement = null;
+    }
+    currentSession = null;
     epoch += 1;
     notice = "";
     setStatus("");
@@ -378,6 +391,7 @@ export function createNoteSync({
     noteChanged,
     saveNow,
     adoptNote,
+    forgetNote,
     noteRenamed,
     refresh,
   };

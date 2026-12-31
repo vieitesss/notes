@@ -142,6 +142,27 @@ test("PATCH /api/notes/:name renames a note", async (t) => {
   assert.equal(read.json.content, "body");
 });
 
+test("DELETE /api/notes/:name deletes a note", async (t) => {
+  const { port, dataDir } = await startServer(t);
+  await request(port, "/api/notes", {
+    method: "POST",
+    body: { name: "draft", content: "body" },
+  });
+
+  const deleted = await request(port, "/api/notes/draft", { method: "DELETE" });
+  assert.equal(deleted.status, 200);
+  assert.deepEqual(deleted.json, { name: "draft" });
+  await assert.rejects(readFile(path.join(dataDir, "draft.txt"), "utf8"), { code: "ENOENT" });
+  assert.equal((await request(port, "/api/notes/draft")).status, 404);
+  assert.deepEqual((await request(port, "/api/last-opened")).json, { name: null });
+
+  const missing = await request(port, "/api/notes/draft", { method: "DELETE" });
+  assert.equal(missing.status, 404);
+
+  const invalid = await request(port, "/api/notes/a%2Fb", { method: "DELETE" });
+  assert.equal(invalid.status, 400);
+});
+
 test("API returns 404, 409, and 400 for missing, duplicate, and malformed requests", async (t) => {
   const { port } = await startServer(t);
   await request(port, "/api/notes", {

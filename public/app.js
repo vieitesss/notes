@@ -39,7 +39,7 @@ const SHORTCUTS = [
   { keys: "s", description: "substitute character (delete and insert)" },
   { keys: "dw cw", description: "delete word, change word" },
   { keys: "zz", description: "center cursor line" },
-  { keys: "Ctrl+w", description: "delete previous word (insert)" },
+  { keys: "Ctrl+w Ctrl+Backspace", description: "delete previous word (insert)" },
   { keys: "Ctrl+u Ctrl+d", description: "scroll half page up or down" },
   { keys: "/ Enter n N", description: "search, confirm, next match, previous match" },
   { keys: "?", description: "open shortcuts and actions" },
@@ -49,6 +49,11 @@ const SHORTCUT_ACTIONS = [
   { action: ACTIONS.SAVE, keys: "Ctrl+s", description: "save note now" },
   { action: ACTIONS.OPEN_PICKER, keys: "Space Ctrl+p", description: "open notes or create a note" },
   { action: ACTIONS.RENAME_NOTE, keys: "R", description: "rename current note" },
+  {
+    action: ACTIONS.DELETE_NOTE,
+    keys: "Delete",
+    description: "delete note (picker: highlighted note)",
+  },
   { action: "toggle-theme", keys: "T", description: "toggle light/dark theme" },
 ];
 
@@ -85,6 +90,7 @@ const HANDLED_NAMED_KEYS = new Set([
   "Escape",
   "Enter",
   "Backspace",
+  "Delete",
   "ArrowLeft",
   "ArrowRight",
   "ArrowUp",
@@ -564,6 +570,7 @@ function handleEditorKey(key) {
   if (action === ACTIONS.OPEN_PICKER) openPicker();
   else if (action === ACTIONS.OPEN_SHORTCUTS) openShortcuts();
   else if (action === ACTIONS.RENAME_NOTE) renameCurrentNote();
+  else if (action === ACTIONS.DELETE_NOTE) deleteCurrentNote();
   else if (action === ACTIONS.SAVE) saveNow();
   else if (action === ACTIONS.CENTER_LINE) centerCursorLine();
 }
@@ -574,6 +581,9 @@ function keyFromEvent(event) {
     if (lower === "p") return "Ctrl+p";
     if (lower === "s") return "Ctrl+s";
     if (lower === "w" && event.ctrlKey && !event.metaKey) return "Ctrl+w";
+    if (event.key === "Backspace" && event.ctrlKey && !event.metaKey) {
+      return "Ctrl+Backspace";
+    }
     if (lower === "c" && event.ctrlKey && !event.metaKey) return "Ctrl+c";
     if (lower === "u" && event.ctrlKey && !event.metaKey) return "Ctrl+u";
     if (lower === "d" && event.ctrlKey && !event.metaKey) return "Ctrl+d";
@@ -588,6 +598,7 @@ function isEditorKey(key) {
     key === "Ctrl+p" ||
     key === "Ctrl+s" ||
     key === "Ctrl+w" ||
+    key === "Ctrl+Backspace" ||
     key === "Ctrl+c" ||
     key === "Ctrl+u" ||
     key === "Ctrl+d"
@@ -801,6 +812,8 @@ async function activateModalItem(
       await openPicker();
     } else if (action === ACTIONS.RENAME_NOTE) {
       await renameCurrentNote();
+    } else if (action === ACTIONS.DELETE_NOTE) {
+      await deleteCurrentNote();
     }
   }
 }
@@ -953,6 +966,48 @@ async function renameCurrentNote() {
   }
 }
 
+async function deleteNote(name) {
+  if (!name) return false;
+  if (!window.confirm(`Delete "${name}"?`)) return false;
+  const isCurrent = sync.currentName === name;
+  if (isCurrent) {
+    if (sync.isDirty()) {
+      const saved = await saveNow();
+      if (!saved) return false;
+    }
+    sync.forgetNote();
+  }
+  try {
+    await requestJson(`/api/notes/${encodeURIComponent(name)}`, {
+      method: "DELETE",
+    });
+  } catch (error) {
+    if (isCurrent) await openNote(name);
+    setSaveStatus(`delete failed: ${error.message}`);
+    return false;
+  }
+  if (isCurrent) {
+    editor.setContent("");
+    render();
+  }
+  setSaveStatus(`deleted "${name}"`);
+  return true;
+}
+
+async function deleteCurrentNote() {
+  const name = sync.currentName;
+  if (!name) return;
+  if (!(await deleteNote(name))) return;
+  await openPicker();
+}
+
+async function deleteNoteFromPicker(name) {
+  if (!(await deleteNote(name))) return;
+  if (!modal || modal.kind !== "picker") return;
+  modal.notes = modal.notes.filter((note) => note.name !== name);
+  renderModal();
+}
+
 document.addEventListener("keydown", (event) => {
   if (modal) {
     if (modal.kind === "copy" && modal.manual) {
@@ -981,12 +1036,18 @@ document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
       event.preventDefault();
       closeModal();
+    } else if (event.key === "Delete" && modal.kind === "picker") {
+      const item = modal.items[modal.highlighted];
+      if (item?.type === "note") {
+        event.preventDefault();
+        deleteNoteFromPicker(item.name);
+      }
     } else if (
       modal.kind !== "copy" &&
       event.ctrlKey &&
       !event.metaKey &&
       !event.altKey &&
-      event.key.toLowerCase() === "w"
+      (event.key.toLowerCase() === "w" || event.key === "Backspace")
     ) {
       event.preventDefault();
       const value = modalSearchEl.value;

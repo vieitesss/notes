@@ -219,6 +219,33 @@ test("Ctrl+w in insert mode deletes the previous word and joins lines at column 
   assert.equal(normalMode.text, "hello world");
 });
 
+test("Ctrl+Backspace in insert mode deletes the previous word and joins lines at column 0", () => {
+  const editor = new Editor("one two   three");
+  press(editor, "A", "Ctrl+Backspace");
+  assert.equal(editor.text, "one two   ");
+  assert.deepEqual([editor.line, editor.col], [0, 10]);
+
+  press(editor, "Ctrl+Backspace");
+  assert.equal(editor.text, "one ");
+  assert.deepEqual([editor.line, editor.col], [0, 4]);
+
+  press(editor, "Ctrl+Backspace");
+  assert.equal(editor.text, "");
+  assert.deepEqual([editor.line, editor.col], [0, 0]);
+
+  press(editor, "Escape", "u");
+  assert.equal(editor.text, "one two   three");
+
+  const multiline = new Editor("alpha\nbeta");
+  press(multiline, "j", "i", "Ctrl+Backspace");
+  assert.equal(multiline.text, "alphabeta");
+  assert.deepEqual([multiline.line, multiline.col], [0, 5]);
+
+  const normalMode = new Editor("hello world");
+  press(normalMode, "$", "Ctrl+Backspace");
+  assert.equal(normalMode.text, "hello world");
+});
+
 test("deleteWordBackward removes the word before the cursor", () => {
   assert.deepEqual(deleteWordBackward("one two   three", 15), {
     text: "one two   ",
@@ -391,6 +418,17 @@ test("normal mode app actions are returned without mutating mode", () => {
   assert.equal(press(editor, "?"), ACTIONS.OPEN_SHORTCUTS);
   assert.equal(press(editor, "Ctrl+s"), ACTIONS.SAVE);
   assert.equal(editor.text, "abc");
+});
+
+test("Delete in normal mode returns DELETE_NOTE without mutating text", () => {
+  const editor = new Editor("abc");
+  assert.equal(press(editor, "Delete"), ACTIONS.DELETE_NOTE);
+  assert.equal(editor.mode, MODES.NORMAL);
+  assert.equal(editor.text, "abc");
+
+  const insert = new Editor("ab");
+  assert.equal(press(insert, "a", "Delete"), null);
+  assert.equal(insert.text, "ab");
 });
 
 test("app action keys are plain text in insert and search modes", () => {

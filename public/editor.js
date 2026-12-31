@@ -8,6 +8,7 @@ export const ACTIONS = Object.freeze({
   OPEN_PICKER: "open-picker",
   OPEN_SHORTCUTS: "open-shortcuts",
   RENAME_NOTE: "rename-note",
+  DELETE_NOTE: "delete-note",
   SAVE: "save",
   CENTER_LINE: "center-line",
 });
@@ -611,6 +612,8 @@ export class Editor {
         return ACTIONS.OPEN_PICKER;
       case "R":
         return ACTIONS.RENAME_NOTE;
+      case "Delete":
+        return ACTIONS.DELETE_NOTE;
       case "?":
         return ACTIONS.OPEN_SHORTCUTS;
       default:
@@ -636,7 +639,7 @@ export class Editor {
       this._backspace();
       return null;
     }
-    if (key === "Ctrl+w") {
+    if (key === "Ctrl+w" || key === "Ctrl+Backspace") {
       this._deleteWordBackward();
       return null;
     }
@@ -688,7 +691,7 @@ export class Editor {
       this._searchQuery = this._searchQuery.slice(0, -1);
       return null;
     }
-    if (key === "Ctrl+w") {
+    if (key === "Ctrl+w" || key === "Ctrl+Backspace") {
       this._searchQuery = deleteWordBackward(this._searchQuery).text;
       return null;
     }

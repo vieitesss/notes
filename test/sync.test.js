@@ -1071,6 +1071,63 @@ test("saveNow waits for text typed during a successful PUT before resolving", as
   assert.equal(sync.isDirty(), false);
 });
 
+test("forgetNote clears the current note and cancels scheduled saves", async () => {
+  const api = createFakeApi();
+  const editor = new Editor("");
+  const harness = makeHarness(api, { editor });
+  const { sync } = harness;
+
+  const opened = api.seed("gone", "one");
+  editor.setContent(opened.content);
+  sync.adoptNote(opened);
+
+  appendText(editor, " two");
+  sync.noteChanged();
+  sync.forgetNote();
+
+  assert.equal(sync.currentName, null);
+  assert.equal(sync.isDirty(), false);
+  harness.runTimers();
+  await Promise.resolve();
+  assert.equal(api.calls.filter((call) => call.method === "PUT").length, 0);
+});
+
+test("forgetNote drops an in-flight save without making a conflict copy", async () => {
+  const api = createFakeApi();
+  const editor = new Editor("");
+  const harness = makeHarness(api, { editor });
+  const { sync } = harness;
+
+  const opened = api.seed("gone", "one");
+  editor.setContent(opened.content);
+  sync.adoptNote(opened);
+
+  const putStarted = deferred();
+  const putGate = deferred();
+  let putHeld = false;
+  api.addBefore(async (call) => {
+    if (call.method === "PUT" && !putHeld) {
+      putHeld = true;
+      putStarted.resolve();
+      await putGate.promise;
+    }
+  });
+
+  appendText(editor, " two");
+  sync.noteChanged();
+  const savePromise = sync.saveNow();
+  await putStarted.promise;
+
+  api.deleteNote("gone");
+  sync.forgetNote();
+  putGate.resolve();
+
+  assert.equal(await savePromise, true);
+  assert.equal(sync.currentName, null);
+  assert.equal(api.notes.size, 0);
+  assert.equal(api.calls.filter((call) => call.method === "POST").length, 0);
+});
+
 test("a second save queued behind a conflicting save makes exactly one conflict copy", async () => {
   const api = createFakeApi();
   const editor = new Editor("");

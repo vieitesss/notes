@@ -243,6 +243,21 @@ export function createStore(dataDir) {
     });
   }
 
+  async function deleteNote(name) {
+    const normalized = normalizeNoteName(name);
+    return withWriteLock(async () => {
+      try {
+        await unlink(notePath(normalized));
+      } catch (err) {
+        if (err.code === "ENOENT") {
+          throw new StoreError("NOT_FOUND", "Note not found");
+        }
+        throw err;
+      }
+      return { name: normalized };
+    });
+  }
+
   async function renameNote(name, newName) {
     const fromName = normalizeNoteName(name);
     const toName = normalizeNoteName(newName);
@@ -313,6 +328,7 @@ export function createStore(dataDir) {
     saveNote,
     appendNote,
     patchNote,
+    deleteNote,
     renameNote,
     getLastOpened,
     setLastOpened,

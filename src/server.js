@@ -387,6 +387,11 @@ async function handleRequest(req, res, store, publicDir, build) {
       sendJson(res, 200, renamed);
       return;
     }
+    if (req.method === "DELETE") {
+      const deleted = await store.deleteNote(name);
+      sendJson(res, 200, deleted);
+      return;
+    }
   }
 
   if (rawPath.startsWith("/api/")) {
