@@ -9,6 +9,7 @@ import {
   computeScrollTailHeight,
   computeScrollTopForCenter,
   computeScrollTopForCursor,
+  computeVisualViewport,
   deleteWordBackward,
   deleteWordForward,
   filterItems,
@@ -1290,4 +1291,72 @@ test("computeScrollTailHeight reserves viewport height minus one line for scroll
   assert.equal(computeScrollTailHeight(0, 22), 0);
   assert.equal(computeScrollTailHeight(440, 0), 0);
   assert.equal(computeScrollTailHeight(NaN, 22), 0);
+});
+
+test("computeVisualViewport tracks offsetTop, height and layout-relative bottom offset", () => {
+  // No visualViewport API: falls back to innerHeight / layoutHeight
+  assert.deepEqual(computeVisualViewport(null, 800, 800), {
+    top: 0,
+    height: 800,
+    bottom: 0,
+  });
+
+  // Keyboard open under resizes-visual (layout stays 800, visual shrinks to 480)
+  assert.deepEqual(
+    computeVisualViewport({ offsetTop: 0, height: 480 }, 480, 800),
+    { top: 0, height: 480, bottom: 320 },
+  );
+
+  // Scrolled visual viewport with keyboard open
+  assert.deepEqual(
+    computeVisualViewport({ offsetTop: 40, height: 440 }, 440, 800),
+    { top: 40, height: 440, bottom: 320 },
+  );
+
+  // Keyboard open under resizes-content (layout shrinks with visual viewport)
+  assert.deepEqual(
+    computeVisualViewport({ offsetTop: 0, height: 480 }, 480, 480),
+    { top: 0, height: 480, bottom: 0 },
+  );
+
+  // Never returns negative bottom offset
+  assert.deepEqual(
+    computeVisualViewport({ offsetTop: 10, height: 820 }, 800, 800),
+    { top: 10, height: 820, bottom: 0 },
+  );
+});
+
+test("cursorOffset and replaceTextFromInput sync mobile autocomplete replacements without appending", () => {
+  const editor = new Editor("", { insertOnly: true });
+  assert.equal(editor.cursorOffset, 0);
+
+  // User types "Ill" on mobile keyboard
+  assert.equal(editor.replaceTextFromInput("Ill", 3), true);
+  assert.equal(editor.text, "Ill");
+  assert.deepEqual([editor.line, editor.col], [0, 3]);
+  assert.equal(editor.cursorOffset, 3);
+  assert.equal(editor.mode, MODES.INSERT);
+
+  // Keyboard replaces "Ill" with suggestion "I'll" (must replace, not append "IllI'll")
+  assert.equal(editor.replaceTextFromInput("I'll", 4), true);
+  assert.equal(editor.text, "I'll");
+  assert.deepEqual([editor.line, editor.col], [0, 4]);
+  assert.equal(editor.cursorOffset, 4);
+
+  // Re-syncing identical text moves cursor without reporting a text change
+  assert.equal(editor.replaceTextFromInput("I'll", 2), false);
+  assert.deepEqual([editor.line, editor.col], [0, 2]);
+  assert.equal(editor.cursorOffset, 2);
+
+  // Multi-line text with CRLF normalization preserves logical caret offset
+  assert.equal(editor.replaceTextFromInput("I'll\r\nbe back", 9), true);
+  assert.equal(editor.text, "I'll\nbe back");
+  assert.deepEqual([editor.line, editor.col], [1, 3]);
+  assert.equal(editor.cursorOffset, 8);
+
+  // Out-of-bounds caret offsets clamp cleanly
+  assert.equal(editor.replaceTextFromInput("hi", -5), true);
+  assert.deepEqual([editor.line, editor.col], [0, 0]);
+  assert.equal(editor.replaceTextFromInput("hi", 999), false);
+  assert.deepEqual([editor.line, editor.col], [0, 2]);
 });

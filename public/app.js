@@ -6,13 +6,12 @@ import {
   computeScrollTailHeight,
   computeScrollTopForCenter,
   computeScrollTopForCursor,
+  computeVisualViewport,
   deleteWordBackward,
   filterItems,
   focusMobileInput,
   formatPosition,
   isMobileEnvironment,
-  keyFromBeforeInput,
-  keysFromInputText,
   nodeOffsetToColumn,
   halfPageLinesForViewport,
   relativeLineNumbers,
@@ -122,12 +121,16 @@ let modal = null;
 let charWidth = 0;
 let copyAttempt = 0;
 let copyFeedbackTimer = null;
+let isMobileComposing = false;
 
 const sync = createNoteSync({
   editor,
   requestJson,
   setStatus: setSaveStatus,
-  onReload: render,
+  onReload: () => {
+    syncMobileInputFromEditor();
+    render();
+  },
   onNoteChanged: updateTitle,
   isBlocked: () => Boolean(modal),
   getScrollTop,
@@ -291,10 +294,12 @@ function renderLine(lineText, isCurrent) {
 
 function syncVisualViewport() {
   const root = document.documentElement;
-  const vv = window.visualViewport;
-  const height = vv ? vv.height : window.innerHeight;
-  const top = vv ? vv.offsetTop : 0;
-  const bottom = Math.max(0, window.innerHeight - (top + height));
+  const layoutHeight = root.clientHeight || window.innerHeight;
+  const { top, height, bottom } = computeVisualViewport(
+    window.visualViewport,
+    window.innerHeight,
+    layoutHeight,
+  );
   root.style.setProperty("--viewport-height", `${height}px`);
   root.style.setProperty("--viewport-top", `${top}px`);
   root.style.setProperty("--viewport-bottom", `${bottom}px`);
@@ -415,6 +420,21 @@ function syncMobileInputPosition() {
   mobileInputEl.style.left = `${pos.left}px`;
 }
 
+function syncMobileInputFromEditor() {
+  if (!mobileInputEl || !editor.insertOnly || isMobileComposing) return;
+  const text = editor.text;
+  if (mobileInputEl.value !== text) {
+    mobileInputEl.value = text;
+  }
+  const offset = editor.cursorOffset;
+  if (
+    mobileInputEl.selectionStart !== offset ||
+    mobileInputEl.selectionEnd !== offset
+  ) {
+    mobileInputEl.setSelectionRange?.(offset, offset);
+  }
+}
+
 function syncMobileMode() {
   const mobile = isMobileEnvironment({
     userAgentData: navigator.userAgentData,
@@ -425,20 +445,24 @@ function syncMobileMode() {
   editor.setInsertOnly(mobile);
   document.documentElement.classList.toggle("is-mobile", mobile);
   syncVisualViewport();
-  if (!mobile && mobileInputEl && document.activeElement === mobileInputEl) {
-    mobileInputEl.value = "";
-    mobileInputEl.blur();
+  if (mobile) {
+    syncMobileInputFromEditor();
+  } else {
+    isMobileComposing = false;
+    if (mobileInputEl && document.activeElement === mobileInputEl) {
+      mobileInputEl.value = "";
+      mobileInputEl.blur();
+    }
   }
 }
 
-function flushMobileInput() {
-  if (!mobileInputEl) return;
+function syncEditorFromMobileInput() {
+  if (!mobileInputEl || !editor.insertOnly) return;
   const text = mobileInputEl.value;
-  if (!text) return;
-  mobileInputEl.value = "";
-  for (const key of keysFromInputText(text)) {
-    handleEditorKey(key);
-  }
+  const caret = mobileInputEl.selectionStart ?? text.length;
+  const textChanged = editor.replaceTextFromInput(text, caret);
+  if (textChanged) markChanged();
+  render();
 }
 
 function caretPointFromClient(clientX, clientY) {
@@ -461,6 +485,7 @@ function handleBufferClick(event) {
   if (!rowEl || rowEl.dataset.line === undefined) {
     const lastLine = editor.lines.length - 1;
     editor.setCursor(lastLine, editor.lines[lastLine].length);
+    syncMobileInputFromEditor();
     render();
     if (editor.insertOnly) {
       focusMobileInput(mobileInputEl, document.activeElement);
@@ -482,6 +507,7 @@ function handleBufferClick(event) {
   }
 
   editor.setCursor(lineIndex, col);
+  syncMobileInputFromEditor();
   render();
   if (editor.insertOnly) {
     focusMobileInput(mobileInputEl, document.activeElement);
@@ -882,8 +908,8 @@ function copyNote(format) {
 
 function openCopyModal() {
   if (modal) return;
+  if (editor.insertOnly) syncEditorFromMobileInput();
   mobileInputEl?.blur();
-  if (editor.insertOnly) flushMobileInput();
   openModal({ kind: "copy", placeholder: "" });
 }
 
@@ -892,6 +918,7 @@ async function openNote(name) {
     const note = await requestJson(`/api/notes/${encodeURIComponent(name)}`);
     editor.setContent(note.content ?? "");
     sync.adoptNote(note);
+    syncMobileInputFromEditor();
     render();
     return true;
   } catch (error) {
@@ -908,6 +935,7 @@ async function createNote(name) {
     );
     editor.setContent(created.content ?? "");
     sync.adoptNote(created);
+    syncMobileInputFromEditor();
     render();
     return true;
   } catch (error) {
@@ -1000,6 +1028,7 @@ async function deleteNote(name) {
   }
   if (isCurrent) {
     editor.setContent("");
+    syncMobileInputFromEditor();
     render();
   }
   setSaveStatus(`deleted "${name}"`);
@@ -1090,6 +1119,13 @@ document.addEventListener("keydown", (event) => {
   }
 
   const key = keyFromEvent(event);
+  if (editor.insertOnly && event.target === mobileInputEl) {
+    if (key === "Ctrl+s" || key === "Ctrl+p") {
+      event.preventDefault();
+      handleEditorKey(key);
+    }
+    return;
+  }
   if (key === "Tab") {
     if (editor.mode !== MODES.COMMAND) return;
     event.preventDefault();
@@ -1102,23 +1138,25 @@ document.addEventListener("keydown", (event) => {
 });
 
 if (mobileInputEl) {
-  mobileInputEl.addEventListener("beforeinput", (event) => {
-    if (modal || !editor.insertOnly) return;
-    const key = keyFromBeforeInput(event);
-    if (!key) return;
-    event.preventDefault();
-    mobileInputEl.value = "";
-    handleEditorKey(key);
+  mobileInputEl.addEventListener("compositionstart", () => {
+    isMobileComposing = true;
   });
 
-  mobileInputEl.addEventListener("input", (event) => {
-    if (modal || !editor.insertOnly || event.isComposing) return;
-    flushMobileInput();
+  mobileInputEl.addEventListener("compositionupdate", () => {
+    if (modal || !editor.insertOnly) return;
+    isMobileComposing = true;
+    syncEditorFromMobileInput();
+  });
+
+  mobileInputEl.addEventListener("input", () => {
+    if (modal || !editor.insertOnly) return;
+    syncEditorFromMobileInput();
   });
 
   mobileInputEl.addEventListener("compositionend", () => {
+    isMobileComposing = false;
     if (modal || !editor.insertOnly) return;
-    flushMobileInput();
+    syncEditorFromMobileInput();
   });
 }
 

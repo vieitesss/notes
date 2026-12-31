@@ -172,9 +172,10 @@ body {
 
 .statusline {
   position: fixed;
-  bottom: var(--viewport-bottom, 0px);
+  top: calc(var(--viewport-top, 0px) + var(--viewport-height, 100vh));
+  top: calc(var(--viewport-top, 0px) + var(--viewport-height, 100dvh));
   left: 50%;
-  transform: translateX(-50%);
+  transform: translate(-50%, -100%);
   width: var(--app-width);
   max-width: 100%;
   z-index: 2;

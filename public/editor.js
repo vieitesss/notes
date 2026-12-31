@@ -114,6 +114,24 @@ export function halfPageLinesForViewport(viewportHeight, lineHeight) {
   return Math.max(1, Math.floor(height / rowHeight / 2));
 }
 
+export function computeVisualViewport(
+  visualViewport,
+  innerHeight,
+  layoutHeight = innerHeight,
+) {
+  const height = Number.isFinite(visualViewport?.height)
+    ? visualViewport.height
+    : Number.isFinite(innerHeight)
+      ? innerHeight
+      : 0;
+  const top = Number.isFinite(visualViewport?.offsetTop)
+    ? visualViewport.offsetTop
+    : 0;
+  const baseHeight = Number.isFinite(layoutHeight) ? layoutHeight : height;
+  const bottom = Math.max(0, baseHeight - (top + height));
+  return { top, height, bottom };
+}
+
 export function computeMobileInputPosition(cursorRect, viewportRect) {
   const minTop = viewportRect?.top ?? 0;
   const minLeft = viewportRect?.left ?? 0;
@@ -394,6 +412,26 @@ export class Editor {
     this._wantedCol = this._col;
   }
 
+  replaceTextFromInput(text, caretOffset = String(text ?? "").length) {
+    const raw = String(text ?? "");
+    const rawCaret = Number.isFinite(caretOffset)
+      ? Math.min(Math.max(0, Math.floor(caretOffset)), raw.length)
+      : raw.length;
+    const normalized = raw.replace(/\r\n?/g, "\n");
+    const normalizedCaret = raw.slice(0, rawCaret).replace(/\r\n?/g, "\n").length;
+    const changed = normalized !== this.text;
+    if (changed) {
+      this._lines = normalizeLines(normalized);
+      this._insertDirty = true;
+    }
+    const { line, col } = this._fromOffset(normalizedCaret);
+    this._pending = "";
+    this._count = "";
+    this._setCursor(line, col);
+    this._wantedCol = this._col;
+    return changed;
+  }
+
   get mode() {
     return this._mode;
   }
@@ -404,6 +442,10 @@ export class Editor {
 
   get col() {
     return this._col;
+  }
+
+  get cursorOffset() {
+    return this._toOffset(this._line, this._col);
   }
 
   get lines() {
