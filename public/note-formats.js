@@ -648,7 +648,9 @@ const htmlEngine = new Marked({
 
 export function toUnicodeText(markdown) {
   if (typeof markdown !== "string" || markdown.trim() === "") return "";
-  return renderBlocksText(parse(markdown), "unicode");
+  const text = renderBlocksText(parse(markdown), "unicode");
+  // LinkedIn and X strip empty lines on paste; a zero-width space keeps them.
+  return text.replace(/\n(?=\n)/g, "\n\u200b");
 }
 
 export function toWhatsAppText(markdown) {

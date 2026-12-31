@@ -86,7 +86,7 @@ test("unicode form renders tight lists, real numbers and nested indentation", ()
   );
   assert.equal(toUnicodeText("1. one\n   - sub"), "1. one\n  • sub");
   assert.equal(toUnicodeText("- [x] done\n- [ ] todo"), "☑ done\n☐ todo");
-  assert.equal(toUnicodeText("- one\n\n- two"), "• one\n\n• two");
+  assert.equal(toUnicodeText("- one\n\n- two"), "• one\n\u200b\n• two");
 });
 
 test("unicode form renders links and images while leaving URLs unstyled", () => {
@@ -142,7 +142,7 @@ test("unicode form prefixes blockquotes and draws rules", () => {
   );
   assert.equal(
     toUnicodeText("one\n\n---\n\ntwo"),
-    "one\n\n\u2014\u2014\u2014\n\ntwo",
+    "one\n\u200b\n\u2014\u2014\u2014\n\u200b\ntwo",
   );
 });
 
@@ -153,12 +153,20 @@ test("unicode form renders tables with bold headers and pipe separators", () => 
   );
 });
 
-test("unicode form separates blocks with one blank line and no trailing blank lines", () => {
-  assert.equal(toUnicodeText("one\n\n\n\ntwo"), "one\n\ntwo");
+test("unicode form separates blocks with one protected blank line and no trailing blank lines", () => {
+  assert.equal(toUnicodeText("one\n\n\n\ntwo"), "one\n\u200b\ntwo");
   assert.equal(toUnicodeText("one\n\n"), "one");
   assert.equal(
     toUnicodeText("# Title\n\npara\n\n- a\n- b"),
-    "\u{1D5E7}\u{1D5F6}\u{1D601}\u{1D5F9}\u{1D5F2}\n\npara\n\n• a\n• b",
+    "\u{1D5E7}\u{1D5F6}\u{1D601}\u{1D5F9}\u{1D5F2}\n\u200b\npara\n\u200b\n• a\n• b",
+  );
+});
+
+test("unicode form keeps blank lines from being stripped when pasted", () => {
+  assert.equal(toUnicodeText("one\n\ntwo"), "one\n\u200b\ntwo");
+  assert.equal(
+    toUnicodeText("one\n\ntwo\n\nthree"),
+    "one\n\u200b\ntwo\n\u200b\nthree",
   );
 });
 
@@ -475,7 +483,7 @@ test("text lists indent continuation lines, paragraphs and code under item text"
   );
   assert.equal(
     toUnicodeText("- first\n\n  second paragraph"),
-    "• first\n\n  second paragraph",
+    "• first\n\u200b\n  second paragraph",
   );
   assert.equal(
     toWhatsAppText("- first\n\n  second paragraph"),
@@ -483,7 +491,7 @@ test("text lists indent continuation lines, paragraphs and code under item text"
   );
   assert.equal(
     toUnicodeText("- first\n\n  ```js\n  code()\n  ```"),
-    "• first\n\n  code()",
+    "• first\n\u200b\n  code()",
   );
   assert.equal(
     toWhatsAppText("- first\n\n  ```js\n  code()\n  ```"),
